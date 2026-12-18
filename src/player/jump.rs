@@ -101,7 +101,7 @@ mod tests {
         push_forward: bool,
         crouch: bool,
         jump: bool,
-        /// Hold the slide button (A) instead of crouch.
+        /// Hold the slide button (ZR) instead of crouch.
         slide_button: bool,
         /// Instead of holding jump, press it once per hop: `k >= 0` on the k-th frame after
         /// touching down, `k < 0` that many frames before touching down (inside the buffer).
@@ -367,7 +367,7 @@ mod tests {
         assert!(flat < 6.6, "flat slide should slow down: {flat}");
     }
 
-    /// The controller flow: slide button (A) held, jump tapped once per hop, a little early
+    /// The controller flow: slide button (ZR) held, jump tapped once per hop, a little early
     /// (inside the jump buffer) or a little late.
     #[test]
     fn slide_hops_with_slide_button_and_taps_build_speed() {

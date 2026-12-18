@@ -97,11 +97,11 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
                     bindings![KeyCode::ControlLeft, KeyCode::KeyC, GamepadButton::RightThumb],
                 ),
                 (
-                    // Dedicated slide: the right face button (A on a Switch Pro, B on Xbox,
-                    // Circle on PlayStation; Bevy calls it East). Only slides, never a plain
-                    // crouch.
+                    // Dedicated slide: the right trigger (ZR on a Switch Pro, RT on Xbox, R2 on
+                    // PlayStation; Bevy calls it RightTrigger2). Analog triggers count as held
+                    // past half-pull; ZR is digital. Only slides, never a plain crouch.
                     Action::<slide::SlideButton>::new(),
-                    bindings![GamepadButton::East],
+                    bindings![GamepadButton::RightTrigger2],
                 ),
                 (
                     // Mouse only. Ahoy adds this value to the camera as degrees per event,
