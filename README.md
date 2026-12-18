@@ -3,15 +3,19 @@
 First-person movement sandbox: Bevy 0.19, Avian 0.7, bevy_ahoy 0.2, bevy_enhanced_input 0.26, bevy_egui 0.40.
 
 ```sh
-cargo run
+cargo run                              # built-in primitive test level
+cargo run -- --map maps/example.glb    # a Blender glTF map from assets/
 ```
+
+Making maps in Blender: see [docs/map-authoring.md](docs/map-authoring.md).
 
 Click the window to take control. **WASD** move, **Space** jump, **Ctrl / C** crouch, mouse look.
 **Tab / Esc** frees the cursor so you can drag the sliders in the *Movement tuning* window.
 
 ## Where things go
 
-- `src/level.rs`: greybox test level (floor, 20 degree ramp, 1 m and 2.2 m ledges, 60 m wall, 20 m pillars).
+- `src/map.rs`: glTF map loading, mesh colliders, `Wallrunnable` / `Grappleable` surface tags.
+- `src/level.rs`: level choice (`--map`) and the greybox test level (floor, 20 degree ramp, 1 m and 2.2 m ledges, 60 m wall, 20 m pillars).
 - `src/tuning.rs`: `MovementTuning`, the single resource for every movement number, plus the egui window.
 - `src/player/mod.rs`: player spawn, input bindings, cursor / UI mode.
 - `src/player/state.rs`: `MovementState` state machine and the `PlayerSystems::{PreMove, PostMove}` sets.
