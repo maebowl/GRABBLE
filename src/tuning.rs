@@ -21,10 +21,13 @@ use crate::player::{
 use crate::sound::SoundSettings;
 
 pub(super) fn plugin(app: &mut App) {
-    app.init_resource::<MovementTuning>()
+    app.insert_resource(load_saved_tuning())
         .add_systems(
             Update,
-            sync_to_controllers.run_if(resource_changed::<MovementTuning>),
+            (
+                sync_to_controllers.run_if(resource_changed::<MovementTuning>),
+                save_tuning,
+            ),
         )
         .add_systems(EguiPrimaryContextPass, tuning_window);
 }
@@ -32,10 +35,52 @@ pub(super) fn plugin(app: &mut App) {
 /// Source / Titanfall "hammer units" to meters. Their player hull is 72 units tall, which matches
 /// our 1.8 m collider at 1 unit = 1 inch. Ahoy's own defaults use the same scale in places
 /// (`stop_speed` 2.54 = 100 units, `max_air_wish_speed` 0.76 = 30 units).
-const UNIT: f32 = 0.0254;
+pub const UNIT: f32 = 0.0254;
 
-#[derive(Resource, Clone, Debug, PartialEq, Reflect)]
+/// Your tweaks, saved next to where you run the game (the repo root with `cargo run`). It's in
+/// `.gitignore`, so each person keeps their own. Delete it, or press "Reset to defaults", to go
+/// back to the defaults below. Values missing from the file (new settings) use the defaults.
+const SAVE_PATH: &str = "tuning.ron";
+
+fn load_saved_tuning() -> MovementTuning {
+    let Ok(text) = std::fs::read_to_string(SAVE_PATH) else {
+        return MovementTuning::default();
+    };
+    match ron::from_str(&text) {
+        Ok(tuning) => {
+            info!("loaded movement tuning from {SAVE_PATH}");
+            tuning
+        }
+        Err(err) => {
+            warn!("ignoring {SAVE_PATH}, couldn't read it: {err}");
+            MovementTuning::default()
+        }
+    }
+}
+
+/// Writes the tuning file half a second after the last change, so dragging a slider doesn't
+/// write every frame.
+fn save_tuning(time: Res<Time>, tuning: Res<MovementTuning>, mut due: Local<Option<f32>>) {
+    let now = time.elapsed_secs();
+    if tuning.is_changed() && !tuning.is_added() {
+        *due = Some(now + 0.5);
+    }
+    if due.is_some_and(|t| now >= t) {
+        *due = None;
+        match ron::ser::to_string_pretty(&*tuning, default()) {
+            Ok(text) => {
+                if let Err(err) = std::fs::write(SAVE_PATH, text) {
+                    warn!("couldn't save {SAVE_PATH}: {err}");
+                }
+            }
+            Err(err) => warn!("couldn't serialize movement tuning: {err}"),
+        }
+    }
+}
+
+#[derive(Resource, Clone, Debug, PartialEq, Reflect, serde::Serialize, serde::Deserialize)]
 #[reflect(Resource)]
+#[serde(default)]
 pub struct MovementTuning {
     /// Max ground speed from input (m/s).
     pub speed: f32,
@@ -90,6 +135,14 @@ pub struct MovementTuning {
     pub slide_boost: f32,
     /// Time before another slide boost can happen (s).
     pub slide_boost_cooldown: f32,
+    /// CPMA-style air control strength (Quake units, see `player::air`). Hold the stick forward
+    /// in the air and turn the camera to curve your hop without losing speed. 0 = off.
+    pub air_control: f32,
+    /// How sharply air control fades as you turn further from your velocity (higher = only
+    /// gentle turns).
+    pub air_control_power: f32,
+    /// Speed lost while air-control turning (CPMA's penalty, 0 = none).
+    pub air_control_penalty: f32,
     /// Slide-jump (Satisfactory's "boost jump"): jumping while sliding, or within
     /// `slide_jump_window` after a slide ends, multiplies horizontal speed by this...
     pub slide_jump_speed_mult: f32,
@@ -170,6 +223,11 @@ impl Default for MovementTuning {
             // Apex slideboost: +150 u/s on slide start, 2 s cooldown.
             slide_boost: 150.0 * UNIT,
             slide_boost_cooldown: 2.0,
+            // Xonotic physicsCPMA.cfg (from the CPM dev docs): sv_aircontrol 150, power 2,
+            // penalty 0.
+            air_control: 150.0,
+            air_control_power: 2.0,
+            air_control_penalty: 0.0,
             // Satisfactory's boost jump. Its multipliers and window are Blueprint defaults
             // that aren't published, so these are our picks; the 33 m/s cap is vanilla.
             slide_jump_speed_mult: 1.12,
@@ -259,6 +317,17 @@ fn tuning_window(
             ui.monospace(format!("state:   {state:?} ({:.1}s)", timer.time_in_state));
             ui.monospace(format!("h speed: {horizontal_speed:6.2} m/s"));
             ui.monospace(format!("v speed: {:6.2} m/s", velocity.y));
+            if ui
+                .button("Copy values")
+                .on_hover_text(
+                    "Copies your current values, to paste in chat and make them the defaults",
+                )
+                .clicked()
+            {
+                if let Ok(text) = ron::ser::to_string_pretty(&*tuning, default()) {
+                    ui.ctx().copy_text(text);
+                }
+            }
             if ui.button("Reset to defaults").clicked() {
                 edited = MovementTuning::default();
                 edited_sound = SoundSettings::default();
@@ -283,9 +352,27 @@ fn tuning_window(
                             );
                             row(
                                 ui,
-                                "air control (m/s)",
+                                "air strafe cap (m/s)",
                                 &mut edited.max_air_wish_speed,
                                 0.0..=10.0,
+                            );
+                            row(
+                                ui,
+                                "air turn strength",
+                                &mut edited.air_control,
+                                0.0..=600.0,
+                            );
+                            row(
+                                ui,
+                                "air turn power",
+                                &mut edited.air_control_power,
+                                0.5..=8.0,
+                            );
+                            row(
+                                ui,
+                                "air turn penalty",
+                                &mut edited.air_control_penalty,
+                                0.0..=200.0,
                             );
                             row(ui, "max speed", &mut edited.max_speed, 5.0..=200.0);
                             row(ui, "gravity", &mut edited.gravity, 0.0..=80.0);
@@ -471,4 +558,22 @@ fn row(ui: &mut egui::Ui, label: &str, value: &mut f32, range: std::ops::RangeIn
     ui.label(label);
     ui.add(egui::Slider::new(value, range));
     ui.end_row();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MovementTuning;
+
+    #[test]
+    fn saved_tuning_round_trips_and_fills_new_fields() {
+        let tuning = MovementTuning {
+            speed: 7.5,
+            ..Default::default()
+        };
+        let text = ron::ser::to_string_pretty(&tuning, Default::default()).unwrap();
+        assert_eq!(ron::from_str::<MovementTuning>(&text).unwrap(), tuning);
+        // An older file without newer settings still loads, with defaults for the rest.
+        let old: MovementTuning = ron::from_str("(speed: 7.5)").unwrap();
+        assert_eq!(old, tuning);
+    }
 }
