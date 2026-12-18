@@ -6,14 +6,21 @@
 //! acceleration never run. In the air you can only add a little speed (`max_air_wish_speed`) and
 //! nothing slows you down, so a chain of hops can't get you moving from rest and can't stop you.
 //!
-//! This holds a pending jump for `landing_ticks` fixed ticks after touching down, so every
-//! landing gets that many ticks of normal ground movement first. 0 gives pure Source-style
-//! bunnyhopping (no speed lost on landing).
+//! This holds a pending jump for some fixed ticks after touching down, so every landing gets
+//! that many ticks of ground movement (friction) first. The count depends on the player's
+//! [`MovementState`] on the landing tick:
+//!
+//! - `landing_ticks` (default 6, ~94 ms): normal hops bleed a lot of speed, so plain
+//!   bunnyhopping is weak.
+//! - `slide_landing_ticks` (default 0): landing straight into a slide (crouch held) jumps on the
+//!   touchdown tick, so no friction runs and a slide-hop keeps all its speed.
+//!
+//! `player::slide` enters Slide before this gate runs, so a slide-hop is recognised on landing.
 
 use bevy::{prelude::*, time::Stopwatch};
 use bevy_ahoy::{input::AccumulatedInput, prelude::*};
 
-use super::{Player, PlayerSystems};
+use super::{MovementState, Player, PlayerSystems};
 use crate::tuning::MovementTuning;
 
 pub(super) fn plugin(app: &mut App) {
@@ -32,18 +39,28 @@ pub struct LandingGate {
     held: Option<Stopwatch>,
 }
 
-fn gate_jump_after_landing(
+/// Landing ticks for the state the player is in when they touch down.
+pub fn landing_ticks_for(state: MovementState, tuning: &MovementTuning) -> u32 {
+    match state {
+        MovementState::Slide => tuning.slide_landing_ticks,
+        _ => tuning.landing_ticks,
+    }
+}
+
+/// Public so movement systems can order themselves `.before(gate_jump_after_landing)`.
+pub fn gate_jump_after_landing(
     tuning: Res<MovementTuning>,
     mut players: Query<
         (
             &mut LandingGate,
             &mut AccumulatedInput,
             &CharacterControllerState,
+            &MovementState,
         ),
         With<Player>,
     >,
 ) {
-    for (mut gate, mut input, kcc) in &mut players {
+    for (mut gate, mut input, kcc, state) in &mut players {
         if kcc.grounded.is_none() {
             // Airborne: no gating, and give back anything we held so coyote time still works.
             gate.ground_ticks = 0;
@@ -54,7 +71,7 @@ fn gate_jump_after_landing(
         }
 
         gate.ground_ticks = gate.ground_ticks.saturating_add(1);
-        if gate.ground_ticks <= tuning.landing_ticks {
+        if gate.ground_ticks <= landing_ticks_for(*state, &tuning) {
             if let Some(jump) = input.jumped.take() {
                 gate.held = Some(jump);
             }
@@ -76,12 +93,14 @@ mod tests {
     use bevy_enhanced_input::prelude::*;
 
     use super::*;
-    use crate::player::state;
+    use crate::player::{slide, state};
 
     #[derive(Resource, Clone, Copy)]
     struct Script {
         start_speed: f32,
         push_forward: bool,
+        crouch: bool,
+        jump: bool,
     }
 
     fn simulate(landing_ticks: u32, script: Script) -> f32 {
@@ -101,6 +120,7 @@ mod tests {
             AhoyPlugins::default(),
             state::plugin,
             plugin,
+            slide::plugin,
         ))
         .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
             1.0 / 60.0,
@@ -127,6 +147,7 @@ mod tests {
                 Player,
                 state::MovementState::default(),
                 LandingGate::default(),
+                slide::SlideState::default(),
                 controller,
                 Collider::cylinder(0.4, 1.8),
                 Transform::from_xyz(0.0, 0.92, 0.0),
@@ -148,7 +169,10 @@ mod tests {
     /// Jump held every frame, like the old binding or a well-timed press inside the buffer.
     fn hold_jump(script: Res<Script>, mut inputs: Query<&mut AccumulatedInput>) {
         for mut input in &mut inputs {
-            input.jumped = Some(Stopwatch::new());
+            if script.jump {
+                input.jumped = Some(Stopwatch::new());
+            }
+            input.crouched = script.crouch;
             if script.push_forward {
                 input.last_movement = Some(Vec2::Y);
             }
@@ -158,10 +182,25 @@ mod tests {
     const FROM_REST: Script = Script {
         start_speed: 0.0,
         push_forward: true,
+        crouch: false,
+        jump: true,
     };
     const COASTING: Script = Script {
         start_speed: 12.0,
         push_forward: false,
+        crouch: false,
+        jump: true,
+    };
+    /// Crouch + jump held: chained slide-hops.
+    const SLIDE_HOPPING: Script = Script {
+        crouch: true,
+        ..COASTING
+    };
+    /// Crouch held, no jump: one long slide on flat ground.
+    const SLIDING: Script = Script {
+        crouch: true,
+        jump: false,
+        ..COASTING
     };
 
     #[test]
@@ -179,7 +218,8 @@ mod tests {
 
     #[test]
     fn landing_gate_lets_you_start_and_stop_while_hopping() {
-        let ticks = MovementTuning::default().landing_ticks;
+        // A light gate already fixes both bugs; the default is heavier on purpose.
+        let ticks = 2;
         let from_rest = simulate(ticks, FROM_REST);
         let coasting = simulate(ticks, COASTING);
         println!("gate {ticks}: from rest {from_rest:.2} m/s, coasting {coasting:.2} m/s");
@@ -191,6 +231,48 @@ mod tests {
         assert!(
             coasting < 0.8 * COASTING.start_speed,
             "friction should bleed speed: {coasting}"
+        );
+    }
+
+    #[test]
+    fn default_bhop_is_weak() {
+        let ticks = MovementTuning::default().landing_ticks;
+        let coasting = simulate(ticks, COASTING);
+        println!("gate {ticks} (default): coasting {coasting:.2} m/s");
+        assert!(
+            coasting < 0.5 * COASTING.start_speed,
+            "plain hops should bleed speed: {coasting}"
+        );
+    }
+
+    #[test]
+    fn slide_hops_keep_speed_plain_hops_dont() {
+        let tuning = MovementTuning::default();
+        let plain = simulate(tuning.landing_ticks, COASTING);
+        let slide_hops = simulate(tuning.landing_ticks, SLIDE_HOPPING);
+        println!(
+            "5 s of hopping from 12 m/s: plain {plain:.2} m/s, slide-hops {slide_hops:.2} m/s"
+        );
+        assert!(
+            slide_hops > 0.9 * COASTING.start_speed,
+            "slide-hops keep speed: {slide_hops}"
+        );
+        assert!(
+            plain < 0.5 * COASTING.start_speed,
+            "plain hops lose it: {plain}"
+        );
+    }
+
+    #[test]
+    fn slide_ends_when_too_slow() {
+        let ticks = MovementTuning::default().landing_ticks;
+        let speed = simulate(ticks, SLIDING);
+        println!("5 s of sliding from 12 m/s on flat ground: {speed:.2} m/s");
+        // Slide friction carries you a long way, then normal friction stops you once the slide
+        // ends below slide_end_speed.
+        assert!(
+            speed < MovementTuning::default().slide_end_speed,
+            "slide should end: {speed}"
         );
     }
 }

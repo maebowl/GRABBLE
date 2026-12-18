@@ -12,12 +12,13 @@ use crate::tuning::MovementTuning;
 
 pub mod jump;
 pub mod look;
+pub mod slide;
 pub mod state;
 
 pub use state::{MovementState, PlayerSystems, StateTimer};
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_plugins((state::plugin, look::plugin, jump::plugin))
+    app.add_plugins((state::plugin, look::plugin, jump::plugin, slide::plugin))
         .add_input_context::<PlayerInput>()
         .add_systems(Startup, (spawn_player, lock_cursor_on_start))
         .add_systems(Update, (toggle_ui_mode, log_gamepad_connections));
@@ -44,6 +45,7 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
             Player,
             MovementState::default(),
             jump::LandingGate::default(),
+            slide::SlideState::default(),
             look::TurnRamp::default(),
             controller,
             // Ahoy's docs: the KCC behaves best with a cylinder. 0.4 m radius, 1.8 m tall.

@@ -37,7 +37,10 @@ pub struct MovementTuning {
     pub speed: f32,
     /// How quickly you reach `speed` on the ground. Lower = heavier, more inertia.
     pub acceleration_hz: f32,
-    /// Ground friction. Lower = you keep sliding after letting go.
+    /// Ground friction on a normal surface. Lower = you keep sliding after letting go.
+    /// Ahoy multiplies its friction by the surface's Avian `Friction` (default 0.5), so
+    /// `player::slide` divides by the default when it writes this, making the value here the
+    /// real rate on normal ground (Source `sv_friction` units). Icy surfaces scale it down.
     pub friction_hz: f32,
     /// Below this speed, friction acts as if you were moving this fast, so you stop fully.
     pub stop_speed: f32,
@@ -61,8 +64,25 @@ pub struct MovementTuning {
     /// You can still jump this long after walking off a ledge (s).
     pub coyote_time: f32,
     /// Fixed ticks (64 per second) of ground movement every landing gets before a buffered jump
-    /// fires. 0 = pure bunnyhop, no speed lost. See `player::jump`.
+    /// fires. More = more friction per hop = weaker bunnyhopping. See `player::jump`.
     pub landing_ticks: u32,
+    /// Same, when landing into a slide. 0 = slide-hops keep all their speed.
+    pub slide_landing_ticks: u32,
+
+    /// Horizontal speed needed to start a slide (m/s).
+    pub slide_start_speed: f32,
+    /// A slide ends below this horizontal speed (m/s).
+    pub slide_end_speed: f32,
+    /// Friction while sliding (same units as `friction_hz`). Low = long slides.
+    pub slide_friction_hz: f32,
+    /// Steering while sliding (same units as `acceleration_hz`).
+    pub slide_steer_hz: f32,
+    /// Multiplier on gravity pulling you down slopes while sliding. 0 = slopes don't matter.
+    pub slide_slope_gravity: f32,
+    /// Speed added when a slide starts from the ground (m/s). Not given on slide-hop landings.
+    pub slide_boost: f32,
+    /// Time before another slide boost can happen (s).
+    pub slide_boost_cooldown: f32,
 
     /// Right stick turn speed at full tilt, degrees per second.
     pub stick_yaw_speed: f32,
@@ -115,9 +135,20 @@ impl Default for MovementTuning {
             // Ahoy defaults.
             jump_buffer: 0.15,
             coyote_time: 0.1,
-            // Our own guess: ~31 ms of ground contact per landing. Raise for more speed loss
-            // per hop, 0 for Source-style bhop.
-            landing_ticks: 2,
+            // Our own picks (mabel: bhop should be bad unless sliding). ~94 ms of friction per
+            // plain landing; slide-hops lose nothing.
+            landing_ticks: 6,
+            slide_landing_ticks: 0,
+            // Slide: our own picks. TF2's pilot files have slidedecel 50 and
+            // slidevelocitydecay 0.7, but their units/formula aren't documented, so these are
+            // tuned for a ~2 s slide from sprint speed on flat ground instead.
+            slide_start_speed: 5.0, // ~75% of sprint: you need to be running
+            slide_end_speed: 2.5,
+            slide_friction_hz: 0.5, // 6.6 -> 2.5 m/s in ~2 s
+            slide_steer_hz: 1.0,
+            slide_slope_gravity: 1.0,
+            slide_boost: 1.5,
+            slide_boost_cooldown: 2.0,
             // Stick look: Respawn's custom look control defaults (Apex; the same
             // `gamepad_custom_*` settings exist in Titanfall 2), read from an untouched Apex
             // profile.cfg with `gamepad_custom_enabled "0"`.
@@ -142,7 +173,7 @@ impl MovementTuning {
     pub fn apply_to(&self, c: &mut CharacterController) {
         c.speed = self.speed;
         c.acceleration_hz = self.acceleration_hz;
-        c.friction_hz = self.friction_hz;
+        // friction_hz is written every tick by `player::slide`, per state and surface scale.
         c.stop_speed = self.stop_speed;
         c.air_acceleration_hz = self.air_acceleration_hz;
         c.max_air_wish_speed = self.max_air_wish_speed;
@@ -217,8 +248,38 @@ fn tuning_window(
                 row(ui, "jump buffer (s)", &mut edited.jump_buffer, 0.0..=0.4);
                 row(ui, "coyote time (s)", &mut edited.coyote_time, 0.0..=0.4);
                 ui.label("landing ticks");
-                ui.add(egui::Slider::new(&mut edited.landing_ticks, 0..=10));
+                ui.add(egui::Slider::new(&mut edited.landing_ticks, 0..=16));
                 ui.end_row();
+                ui.label("slide landing ticks");
+                ui.add(egui::Slider::new(&mut edited.slide_landing_ticks, 0..=16));
+                ui.end_row();
+            });
+
+            ui.separator();
+            ui.label("Slide");
+            egui::Grid::new("slide").num_columns(2).show(ui, |ui| {
+                row(ui, "start speed", &mut edited.slide_start_speed, 0.0..=15.0);
+                row(ui, "end speed", &mut edited.slide_end_speed, 0.0..=10.0);
+                row(
+                    ui,
+                    "friction (hz)",
+                    &mut edited.slide_friction_hz,
+                    0.0..=5.0,
+                );
+                row(ui, "steer (hz)", &mut edited.slide_steer_hz, 0.0..=10.0);
+                row(
+                    ui,
+                    "slope gravity x",
+                    &mut edited.slide_slope_gravity,
+                    0.0..=3.0,
+                );
+                row(ui, "boost (m/s)", &mut edited.slide_boost, 0.0..=10.0);
+                row(
+                    ui,
+                    "boost cooldown (s)",
+                    &mut edited.slide_boost_cooldown,
+                    0.0..=5.0,
+                );
             });
 
             ui.separator();
