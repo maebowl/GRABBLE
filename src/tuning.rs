@@ -516,7 +516,12 @@ fn tuning_window(
                     .default_open(true)
                     .show(ui, |ui| {
                         egui::Grid::new("wallrun").num_columns(2).show(ui, |ui| {
-                            row(ui, "time limit (s)", &mut edited.wallrun_time_limit, 0.2..=6.0);
+                            row(
+                                ui,
+                                "time limit (s)",
+                                &mut edited.wallrun_time_limit,
+                                0.2..=6.0,
+                            );
                             row(ui, "max speed", &mut edited.wallrun_max_speed, 1.0..=30.0);
                             row(ui, "accel", &mut edited.wallrun_accel, 0.0..=80.0);
                             row(ui, "min speed", &mut edited.wallrun_min_speed, 0.0..=10.0);
@@ -532,7 +537,12 @@ fn tuning_window(
                                 &mut edited.wallrun_vertical_accel,
                                 0.0..=40.0,
                             );
-                            row(ui, "sink start (x time)", &mut edited.wallrun_sink_start, 0.0..=1.0);
+                            row(
+                                ui,
+                                "sink start (x time)",
+                                &mut edited.wallrun_sink_start,
+                                0.0..=1.0,
+                            );
                             row(ui, "sink speed", &mut edited.wallrun_sink_speed, 0.0..=10.0);
                             row(
                                 ui,
@@ -540,15 +550,30 @@ fn tuning_window(
                                 &mut edited.wallrun_jump_out_speed,
                                 0.0..=15.0,
                             );
-                            row(ui, "wall-jump up", &mut edited.wallrun_jump_up_speed, 0.0..=15.0);
+                            row(
+                                ui,
+                                "wall-jump up",
+                                &mut edited.wallrun_jump_up_speed,
+                                0.0..=15.0,
+                            );
                             row(
                                 ui,
                                 "wall-jump stick dir",
                                 &mut edited.wallrun_jump_input_speed,
                                 0.0..=10.0,
                             );
-                            row(ui, "camera tilt (deg)", &mut edited.wallrun_camera_roll, 0.0..=30.0);
-                            row(ui, "tilt time (s)", &mut edited.wallrun_roll_time, 0.01..=1.0);
+                            row(
+                                ui,
+                                "camera tilt (deg)",
+                                &mut edited.wallrun_camera_roll,
+                                0.0..=30.0,
+                            );
+                            row(
+                                ui,
+                                "tilt time (s)",
+                                &mut edited.wallrun_roll_time,
+                                0.01..=1.0,
+                            );
                         });
                     });
                 egui::CollapsingHeader::new("Gamepad look")

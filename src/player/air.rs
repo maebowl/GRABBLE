@@ -44,8 +44,7 @@ fn apply_air_control(
 ) {
     for (mut velocity, input, kcc, state) in &mut players {
         // Wallrun steers along the wall itself (`player::wallrun`).
-        if kcc.grounded.is_some() || tuning.air_control <= 0.0 || *state == MovementState::Wallrun
-        {
+        if kcc.grounded.is_some() || tuning.air_control <= 0.0 || *state == MovementState::Wallrun {
             continue;
         }
         let Some(stick) = input.last_movement else {

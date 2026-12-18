@@ -43,7 +43,7 @@
 
 use avian3d::prelude::*;
 use bevy::{prelude::*, transform::TransformSystems};
-use bevy_ahoy::{input::AccumulatedInput, prelude::*};
+use bevy_ahoy::{CharacterLook, input::AccumulatedInput, prelude::*};
 
 use super::{MovementState, Player, PlayerSystems, StateTimer, slide::SlideState};
 use crate::tuning::MovementTuning;
@@ -58,10 +58,7 @@ pub(super) fn plugin(app: &mut App) {
                 wallrun_post_move.in_set(PlayerSystems::PostMove),
             ),
         )
-        .add_systems(
-            PostUpdate,
-            tilt_camera.before(TransformSystems::Propagate),
-        );
+        .add_systems(PostUpdate, tilt_camera.before(TransformSystems::Propagate));
 }
 
 /// Opt-out marker: put it on a collider entity and you can't wallrun on it.
@@ -173,12 +170,7 @@ fn wallrun_pre_move(
                     continue;
                 }
                 let Some((wall, normal)) = find_wall_to_start(
-                    &spatial,
-                    &blocked,
-                    controller,
-                    position.0,
-                    radius,
-                    velocity.0,
+                    &spatial, &blocked, controller, position.0, radius, velocity.0,
                 ) else {
                     continue;
                 };
@@ -202,7 +194,8 @@ fn wallrun_pre_move(
 
                 // Carry momentum in: turn all horizontal speed along the wall.
                 let speed = horizontal.length();
-                velocity.0 = along.normalize() * speed + Vec3::Y * velocity.y.max(-MAX_FALL_ON_WALL);
+                velocity.0 =
+                    along.normalize() * speed + Vec3::Y * velocity.y.max(-MAX_FALL_ON_WALL);
                 run.normal = normal;
                 run.wall = Some(wall);
                 timer.transition(&mut state, MovementState::Wallrun);
@@ -264,9 +257,14 @@ fn wallrun_pre_move(
         }
 
         // Follow the wall (re-read the normal so round pillars work), or fall off its end.
-        let Some((wall, normal)) =
-            probe_wall(&spatial, &blocked, controller, position.0, -run.normal, radius)
-        else {
+        let Some((wall, normal)) = probe_wall(
+            &spatial,
+            &blocked,
+            controller,
+            position.0,
+            -run.normal,
+            radius,
+        ) else {
             leave(&mut run, &mut state, &mut timer);
             continue;
         };
@@ -312,7 +310,8 @@ fn wallrun_pre_move(
 
         // Ahoy applies half its gravity before moving and half after. Pre-cancel the first half
         // so the move uses `vy`; `wallrun_post_move` restores `vy` afterwards.
-        velocity.0 = dir * speed - normal * STICK_SPEED + Vec3::Y * (vy + controller.gravity * 0.5 * dt);
+        velocity.0 =
+            dir * speed - normal * STICK_SPEED + Vec3::Y * (vy + controller.gravity * 0.5 * dt);
     }
 }
 
@@ -438,13 +437,7 @@ fn find_wall_to_start(
     .into_iter()
     .filter_map(|dir| {
         let dir = Dir3::new(dir).ok()?;
-        let hit = spatial.cast_ray(
-            position,
-            dir,
-            radius + WALL_PROBE,
-            true,
-            &controller.filter,
-        )?;
+        let hit = spatial.cast_ray(position, dir, radius + WALL_PROBE, true, &controller.filter)?;
         is_wall(hit.normal, controller, blocked, hit.entity)
             .then(|| (hit.distance, hit.entity, horizontal_normal(hit.normal)))
     })
@@ -462,13 +455,7 @@ fn probe_wall(
     radius: f32,
 ) -> Option<(Entity, Vec3)> {
     let dir = Dir3::new(toward.with_y(0.0)).ok()?;
-    let hit = spatial.cast_ray(
-        position,
-        dir,
-        radius + WALL_PROBE,
-        true,
-        &controller.filter,
-    )?;
+    let hit = spatial.cast_ray(position, dir, radius + WALL_PROBE, true, &controller.filter)?;
     is_wall(hit.normal, controller, blocked, hit.entity)
         .then(|| (hit.entity, horizontal_normal(hit.normal)))
 }
