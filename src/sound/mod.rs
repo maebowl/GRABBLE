@@ -23,13 +23,13 @@ use bevy::{
 use bevy_ahoy::prelude::*;
 
 use crate::player::{MovementState, Player, PlayerSystems};
+use crate::tuning::MovementTuning;
 
 const FOOTSTEP_VARIANTS: usize = 10;
 const LAND_VARIANTS: usize = 3;
 
 pub(super) fn plugin(app: &mut App) {
-    app.init_resource::<SoundSettings>()
-        .add_systems(Startup, build_sounds)
+    app.add_systems(Startup, build_sounds)
         .add_systems(
             FixedPostUpdate,
             movement_sounds.after(PlayerSystems::PostMove),
@@ -37,9 +37,10 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(Update, update_loops);
 }
 
-/// Volumes, edited in the tuning window. Each is a multiplier (0 = off, 1 = default loudness).
-#[derive(Resource, Clone, Debug, PartialEq, Reflect)]
-#[reflect(Resource)]
+/// Volumes, edited in the tuning window and saved with the rest of the tuning in `tuning.ron`
+/// (field `MovementTuning::sound`). Each is a multiplier (0 = off, 1 = default loudness).
+#[derive(Clone, Debug, PartialEq, Reflect, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct SoundSettings {
     pub master: f32,
     pub footsteps: f32,
@@ -148,11 +149,12 @@ fn movement_sounds(
     mut commands: Commands,
     time: Res<Time>,
     sounds: Option<Res<Sounds>>,
-    settings: Res<SoundSettings>,
+    tuning: Res<MovementTuning>,
     players: Query<(&MovementState, &LinearVelocity, &CharacterControllerState), With<Player>>,
     mut tracker: Local<Tracker>,
 ) {
     let Some(sounds) = sounds else { return };
+    let settings = &tuning.sound;
     let Ok((state, velocity, kcc)) = players.single() else {
         return;
     };
@@ -223,13 +225,14 @@ fn movement_sounds(
 /// Fades the slide and wind loops toward their target loudness and pitch.
 fn update_loops(
     time: Res<Time>,
-    settings: Res<SoundSettings>,
+    tuning: Res<MovementTuning>,
     player: Query<(&MovementState, &LinearVelocity), With<Player>>,
     mut loops: Query<(&LoopSound, &mut AudioSink)>,
 ) {
     let Ok((state, velocity)) = player.single() else {
         return;
     };
+    let settings = &tuning.sound;
     let speed = velocity.length();
     let h_speed = velocity.with_y(0.0).length();
     // Exponential smoothing, ~0.08 s time constant: quick, but no clicks.

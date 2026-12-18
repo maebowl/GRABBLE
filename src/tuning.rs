@@ -173,6 +173,9 @@ pub struct MovementTuning {
     pub stick_curve: f32,
     /// Flip right stick vertical look.
     pub stick_invert_y: bool,
+
+    /// Sound volumes. Saved in the same file, under `sound: (...)`.
+    pub sound: SoundSettings,
 }
 
 impl Default for MovementTuning {
@@ -254,6 +257,7 @@ impl Default for MovementTuning {
             // this exponent is our own pick: half tilt = quarter speed.
             stick_curve: 2.0,
             stick_invert_y: false,
+            sound: SoundSettings::default(),
         }
     }
 }
@@ -289,7 +293,6 @@ fn sync_to_controllers(
 fn tuning_window(
     mut contexts: EguiContexts,
     mut tuning: ResMut<MovementTuning>,
-    mut sound: ResMut<SoundSettings>,
     player: Single<
         (
             &MovementState,
@@ -307,7 +310,6 @@ fn tuning_window(
 
     // Edit a copy and write back only on change, so `resource_changed` fires only on real edits.
     let mut edited = tuning.clone();
-    let mut edited_sound = sound.clone();
 
     egui::Window::new("Movement tuning")
         .default_pos([10.0, 10.0])
@@ -330,7 +332,6 @@ fn tuning_window(
             }
             if ui.button("Reset to defaults").clicked() {
                 edited = MovementTuning::default();
-                edited_sound = SoundSettings::default();
             }
             ui.separator();
 
@@ -534,12 +535,12 @@ fn tuning_window(
                     .default_open(false)
                     .show(ui, |ui| {
                         egui::Grid::new("sound").num_columns(2).show(ui, |ui| {
-                            row(ui, "master", &mut edited_sound.master, 0.0..=1.5);
-                            row(ui, "footsteps", &mut edited_sound.footsteps, 0.0..=2.0);
-                            row(ui, "jump", &mut edited_sound.jump, 0.0..=2.0);
-                            row(ui, "landing", &mut edited_sound.landing, 0.0..=2.0);
-                            row(ui, "slide", &mut edited_sound.slide, 0.0..=2.0);
-                            row(ui, "wind", &mut edited_sound.wind, 0.0..=2.0);
+                            row(ui, "master", &mut edited.sound.master, 0.0..=1.5);
+                            row(ui, "footsteps", &mut edited.sound.footsteps, 0.0..=2.0);
+                            row(ui, "jump", &mut edited.sound.jump, 0.0..=2.0);
+                            row(ui, "landing", &mut edited.sound.landing, 0.0..=2.0);
+                            row(ui, "slide", &mut edited.sound.slide, 0.0..=2.0);
+                            row(ui, "wind", &mut edited.sound.wind, 0.0..=2.0);
                         });
                     });
             });
@@ -547,9 +548,6 @@ fn tuning_window(
 
     if edited != *tuning {
         *tuning = edited;
-    }
-    if edited_sound != *sound {
-        *sound = edited_sound;
     }
     Ok(())
 }
