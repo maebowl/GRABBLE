@@ -116,7 +116,7 @@ type PreMoveQuery<'a> = (
     &'a mut AccumulatedInput,
     &'a CharacterControllerState,
     &'a CharacterController,
-    &'a CharacterLook,
+    Option<&'a CharacterLook>,
     &'a SlideState,
     &'a Position,
     &'a Collider,
@@ -299,7 +299,7 @@ fn wallrun_pre_move(
 
         // Vertical: look up to climb, down to sink, up to TF2's max vertical speed, reached at
         // TF2's vertical acceleration. Late in the run you start sinking anyway.
-        let climb = look.pitch.sin() * tuning.wallrun_max_vertical_speed;
+        let climb = look.map_or(0.0, |l| l.pitch.sin()) * tuning.wallrun_max_vertical_speed;
         let sink = sink_fraction(timer.time_in_state, &tuning) * tuning.wallrun_sink_speed;
         let target_vy = climb - sink;
         let vy = approach(
