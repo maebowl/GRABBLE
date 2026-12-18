@@ -14,7 +14,10 @@ use bevy::prelude::*;
 use bevy_ahoy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
-use crate::player::{MovementState, Player, StateTimer, look::TurnRamp};
+use crate::player::{
+    MovementState, Player, StateTimer,
+    look::{MoveStickRange, TurnRamp},
+};
 use crate::sound::SoundSettings;
 
 pub(super) fn plugin(app: &mut App) {
@@ -98,6 +101,8 @@ pub struct MovementTuning {
     pub stick_turn_ramp_time: f32,
     /// How long the stick must sit at full tilt before the ramp starts (s).
     pub stick_turn_ramp_delay: f32,
+    /// Left stick radial dead zone, 0..1 (after calibration).
+    pub move_dead_zone: f32,
     /// Right stick radial dead zone, 0..1.
     pub stick_dead_zone: f32,
     /// Stick reads full tilt this far before the physical edge, 0..1.
@@ -164,6 +169,8 @@ impl Default for MovementTuning {
             stick_turn_extra_pitch: 0.0, // gamepad_custom_hip_turn_pitch
             stick_turn_ramp_time: 0.33,  // gamepad_custom_hip_turn_time
             stick_turn_ramp_delay: 0.0,  // gamepad_custom_hip_turn_delay
+            // Same inner dead zone as the look stick.
+            move_dead_zone: 0.15,
             stick_dead_zone: 0.15,       // gamepad_custom_deadzone_in
             stick_outer_threshold: 0.02, // gamepad_custom_deadzone_out
             // Respawn's curve setting (10) is on its own scale with no published formula, so
@@ -206,10 +213,19 @@ fn tuning_window(
     mut contexts: EguiContexts,
     mut tuning: ResMut<MovementTuning>,
     mut sound: ResMut<SoundSettings>,
-    player: Single<(&MovementState, &StateTimer, &LinearVelocity, &TurnRamp), With<Player>>,
+    player: Single<
+        (
+            &MovementState,
+            &StateTimer,
+            &LinearVelocity,
+            &TurnRamp,
+            &MoveStickRange,
+        ),
+        With<Player>,
+    >,
     gamepads: Query<(Entity, Option<&Name>, &Gamepad)>,
 ) -> Result {
-    let (state, timer, velocity, turn_ramp) = *player;
+    let (state, timer, velocity, turn_ramp, move_range) = *player;
     let horizontal_speed = velocity.with_y(0.0).length();
 
     // Edit a copy and write back only on change, so `resource_changed` fires only on real edits.
@@ -308,6 +324,11 @@ fn tuning_window(
                     l.x, l.y, r.x, r.y
                 ));
             }
+            let l = move_range.0;
+            ui.monospace(format!(
+                "  left stick range learned  (+x -x +y -y): {:.2} {:.2} {:.2} {:.2}",
+                l[0], l[1], l[2], l[3]
+            ));
             ui.monospace(format!(
                 "  right stick range learned (+x -x +y -y): {:.2} {:.2} {:.2} {:.2}",
                 turn_ramp.range[0], turn_ramp.range[1], turn_ramp.range[2], turn_ramp.range[3]
@@ -350,6 +371,7 @@ fn tuning_window(
                     0.0..=1.0,
                 );
                 row(ui, "dead zone", &mut edited.stick_dead_zone, 0.0..=0.5);
+                row(ui, "move dead zone", &mut edited.move_dead_zone, 0.0..=0.5);
                 row(
                     ui,
                     "outer threshold",
