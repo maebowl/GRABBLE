@@ -23,7 +23,7 @@ The tuning window itself needs a mouse (egui has no gamepad navigation). It's a 
 
 ## Where things go
 
-- `src/map.rs`: glTF map loading, mesh colliders, `Wallrunnable` / `Grappleable` surface tags.
+- `src/map.rs`: glTF map loading, mesh colliders, opt-out surface tags (`NoWallrun` / `NoGrapple`).
 - `src/level.rs`: level choice (`--map`) and the greybox test level (floor, 20 degree ramp, 1 m and 2.2 m ledges, 60 m wall, 20 m pillars).
 - `src/tuning.rs`: `MovementTuning`, the single resource for every movement number, plus the egui window.
 - `src/player/mod.rs`: player spawn, input bindings, cursor / UI mode.

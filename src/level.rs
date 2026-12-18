@@ -9,8 +9,6 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
-use crate::map::{Grappleable, Wallrunnable};
-
 pub(super) fn plugin(app: &mut App) {
     app.add_systems(Startup, (spawn_level, spawn_light));
 }
@@ -72,9 +70,6 @@ fn spawn_test_level(
             transform,
             RigidBody::Static,
             Collider::cuboid(size.x, size.y, size.z),
-            // Same default as glTF maps: every surface is wallrunnable and grappleable.
-            Wallrunnable,
-            Grappleable,
         ));
     };
 
@@ -125,8 +120,6 @@ fn spawn_test_level(
             Transform::from_xyz(x, pillar_height * 0.5, z),
             RigidBody::Static,
             Collider::cylinder(pillar_radius, pillar_height),
-            Wallrunnable,
-            Grappleable,
         ));
     }
 }

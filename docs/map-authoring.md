@@ -85,9 +85,10 @@ with `wallrun = 0`, a `nocollide_` banner, and a spawn point. It loads as 6 coll
 
 ## What the game does with tags (for code)
 
-Tags become marker components on each mesh's collider entity, in `src/map.rs`:
-`Wallrunnable` and `Grappleable`. A ray or shape cast hit gives you that entity directly,
-so a grapple or wallrun check is `grappleable.contains(hit.entity)`.
+Every collider is wallrunnable and grappleable. Opted-out ones get a marker component on the
+mesh's collider entity, in `src/map.rs`: `NoWallrun` and `NoGrapple`. A ray or shape cast hit gives
+you that entity directly, so a grapple check is `!no_grapple.contains(hit.entity)`. The primitive
+test level has no markers, so all of it counts.
 
 ## About Skein
 

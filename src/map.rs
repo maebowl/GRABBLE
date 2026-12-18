@@ -6,8 +6,8 @@
 //!    Each node's tags come from its Blender object name prefix and its custom properties,
 //!    and are inherited by its children (tag an empty, and every mesh under it gets the tag).
 //! 3. Every mesh gets an Avian `ColliderConstructor` (built from the mesh by Avian next frame)
-//!    plus the surface marker components below. Every surface is wallrunnable and grappleable
-//!    unless a tag opts it out.
+//!    Every surface is wallrunnable and grappleable; opted-out ones get the `NoWallrun` /
+//!    `NoGrapple` markers below.
 //! 4. An object named `spawn` (usually an empty) moves the player to its position.
 //!
 //! The authoring rules for Blender are in `docs/map-authoring.md`. Keep the two in sync.
@@ -17,16 +17,16 @@ use bevy::{gltf::GltfExtras, prelude::*, world_serialization::WorldInstanceReady
 
 use crate::player::Player;
 
-/// Surface the player can wallrun on. Lives on the collider entity, so a shape cast or ray
-/// hit can check it directly: `wallrunnable.contains(hit.entity)`.
+/// Every surface is wallrunnable unless its collider has this marker. It lives on the collider
+/// entity, so a ray or shape cast hit can check it directly: `no_wallrun.contains(hit.entity)`.
 #[derive(Component, Reflect, Default, Debug, Clone, Copy)]
 #[reflect(Component)]
-pub struct Wallrunnable;
+pub struct NoWallrun;
 
-/// Surface the grappling hook can attach to. Lives on the collider entity, like `Wallrunnable`.
+/// Every surface is grappleable unless its collider has this marker. Same use as `NoWallrun`.
 #[derive(Component, Reflect, Default, Debug, Clone, Copy)]
 #[reflect(Component)]
-pub struct Grappleable;
+pub struct NoGrapple;
 
 /// Marker for the root entity of a loaded glTF map.
 #[derive(Component, Reflect, Default, Debug)]
@@ -34,7 +34,7 @@ pub struct Grappleable;
 pub struct MapRoot;
 
 pub(super) fn plugin(app: &mut App) {
-    app.register_type::<(Wallrunnable, Grappleable, MapRoot)>();
+    app.register_type::<(NoWallrun, NoGrapple, MapRoot)>();
 }
 
 /// Spawns the map at `path` (relative to `assets/`). Called from `level` when a map was
@@ -179,12 +179,14 @@ fn on_map_ready(
                 _ => ColliderConstructor::TrimeshFromMesh,
             });
             if tags.wallrun {
-                e.insert(Wallrunnable);
                 wallrun += 1;
+            } else {
+                e.insert(NoWallrun);
             }
             if tags.grapple {
-                e.insert(Grappleable);
                 grapple += 1;
+            } else {
+                e.insert(NoGrapple);
             }
             colliders += 1;
         }
