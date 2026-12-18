@@ -10,18 +10,19 @@ use bevy_enhanced_input::prelude::*;
 
 use crate::tuning::MovementTuning;
 
+pub mod look;
 pub mod state;
 
 pub use state::{MovementState, StateTimer};
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_plugins(state::plugin)
+    app.add_plugins((state::plugin, look::plugin))
         .add_input_context::<PlayerInput>()
-        .add_systems(Startup, spawn_player)
-        .add_systems(Update, toggle_ui_mode);
+        .add_systems(Startup, (spawn_player, lock_cursor_on_start))
+        .add_systems(Update, (toggle_ui_mode, log_gamepad_connections));
 }
 
-/// Marker for the player entity. Also the Enhanced Input context for on-foot controls.
+/// Marker for the player entity.
 #[derive(Component, Default)]
 pub struct Player;
 
@@ -46,8 +47,8 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
             Collider::cylinder(0.4, 1.8),
             Transform::from_translation(SPAWN_POINT),
             PlayerInput,
-            // Start in UI mode (cursor free). Click in the world to take control.
-            ContextActivity::<PlayerInput>::INACTIVE,
+            // Start in play mode, so a controller works right away with no click needed.
+            // `lock_cursor_on_start` locks the mouse to match.
             actions!(PlayerInput[
                 (
                     Action::<Movement>::new(),
@@ -60,15 +61,26 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
                 ),
                 (
                     // Ahoy's crouch. Your slide will most likely start from this input.
+                    // B and clicking the right stick, like most console shooters.
                     Action::<Crouch>::new(),
-                    bindings![KeyCode::ControlLeft, KeyCode::KeyC, GamepadButton::East],
+                    bindings![
+                        KeyCode::ControlLeft,
+                        KeyCode::KeyC,
+                        GamepadButton::East,
+                        GamepadButton::RightThumb,
+                    ],
                 ),
                 (
+                    // Mouse only. Ahoy adds this value to the camera as degrees per event,
+                    // which is right for mouse deltas but frame-rate dependent for a stick.
                     Action::<RotateCamera>::new(),
-                    Bindings::spawn((
-                        Spawn((Binding::mouse_motion(), Scale::splat(0.07))),
-                        Axial::right_stick().with((Scale::splat(4.0), DeadZone::default())),
-                    )),
+                    Bindings::spawn(Spawn((Binding::mouse_motion(), Scale::splat(0.07)))),
+                ),
+                (
+                    // Right stick look, handled by `look.rs` with time scaling, a radial dead
+                    // zone and a response curve, all tunable in `MovementTuning`.
+                    Action::<look::StickLook>::new(),
+                    Bindings::spawn(Axial::right_stick()),
                 ),
             ]),
             // Ahoy also has Mantle, Crane, Climbdown and Tac actions. They stay unbound, so
@@ -88,11 +100,15 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
     ));
 }
 
-/// Tab or Escape toggles between "play" (cursor locked, player input on) and
-/// "UI" (cursor free for the tuning window, player input off). Click to go back to play.
+/// Start (gamepad), Tab or Escape toggles between "play" (cursor locked, player input on) and
+/// "UI" (cursor free for the tuning window, player input off). A click in the world also plays.
+///
+/// This reads raw input instead of an Enhanced Input action on purpose: `PlayerInput` is
+/// switched off in UI mode, so an action in it couldn't switch it back on.
 fn toggle_ui_mode(
     keys: Res<ButtonInput<KeyCode>>,
     mouse: Res<ButtonInput<MouseButton>>,
+    gamepads: Query<&Gamepad>,
     mut cursor: Single<&mut CursorOptions>,
     mut egui: bevy_egui::EguiContexts,
     player: Single<Entity, With<PlayerInput>>,
@@ -100,7 +116,10 @@ fn toggle_ui_mode(
 ) -> Result {
     let playing = cursor.grab_mode != CursorGrabMode::None;
     let over_ui = egui.ctx_mut()?.is_pointer_over_egui();
-    let toggle = keys.any_just_pressed([KeyCode::Tab, KeyCode::Escape]);
+    let toggle = keys.any_just_pressed([KeyCode::Tab, KeyCode::Escape])
+        || gamepads
+            .iter()
+            .any(|pad| pad.just_pressed(GamepadButton::Start));
     let click_in_world = !playing && mouse.just_pressed(MouseButton::Left) && !over_ui;
 
     let play = if toggle {
@@ -121,4 +140,23 @@ fn toggle_ui_mode(
         .entity(*player)
         .insert(ContextActivity::<PlayerInput>::new(play));
     Ok(())
+}
+
+fn lock_cursor_on_start(mut cursor: Single<&mut CursorOptions>) {
+    cursor.grab_mode = CursorGrabMode::Locked;
+    cursor.visible = false;
+}
+
+/// Prints controller connects/disconnects to the terminal, to check the OS sees the pad.
+fn log_gamepad_connections(
+    mut events: MessageReader<bevy::input::gamepad::GamepadConnectionEvent>,
+) {
+    for event in events.read() {
+        match &event.connection {
+            bevy::input::gamepad::GamepadConnection::Connected { name, .. } => {
+                info!("gamepad connected: {name}")
+            }
+            bevy::input::gamepad::GamepadConnection::Disconnected => info!("gamepad disconnected"),
+        }
+    }
 }
