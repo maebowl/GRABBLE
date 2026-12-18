@@ -101,6 +101,11 @@ mod tests {
         push_forward: bool,
         crouch: bool,
         jump: bool,
+        /// Hold the slide button (A) instead of crouch.
+        slide_button: bool,
+        /// Instead of holding jump, press it once per hop: `k >= 0` on the k-th frame after
+        /// touching down, `k < 0` that many frames before touching down (inside the buffer).
+        press_at: Option<i32>,
     }
 
     fn simulate(landing_ticks: u32, script: Script) -> f32 {
@@ -176,13 +181,57 @@ mod tests {
             .length()
     }
 
-    /// Jump held every frame, like the old binding or a well-timed press inside the buffer.
-    fn hold_jump(script: Res<Script>, mut inputs: Query<&mut AccumulatedInput>) {
-        for mut input in &mut inputs {
-            if script.jump {
-                input.jumped = Some(Stopwatch::new());
+    /// Feeds the script's input each frame. Jump is held every frame (like the old binding, or a
+    /// well-timed press inside the buffer), or pressed once per hop with `press_at`.
+    fn hold_jump(
+        script: Res<Script>,
+        mut inputs: Query<(
+            &mut AccumulatedInput,
+            &mut slide::SlideState,
+            &CharacterControllerState,
+            &Position,
+            &LinearVelocity,
+        )>,
+        tuning: Res<MovementTuning>,
+        mut frames: Local<(bool, i32, i32)>,
+    ) {
+        for (mut input, mut slide, kcc, position, velocity) in &mut inputs {
+            // (was grounded, frames on the ground or in the air, last hop's air frames)
+            let (was_grounded, count, last_air) = &mut *frames;
+            let grounded = kcc.grounded.is_some();
+            if grounded != *was_grounded {
+                // Only real hops count, not settling onto the floor at spawn.
+                if grounded && *count > 10 {
+                    *last_air = *count;
+                }
+                *count = 0;
             }
+            *was_grounded = grounded;
+            match script.press_at {
+                None if script.jump => input.jumped = Some(Stopwatch::new()),
+                Some(k) if k >= 0 && grounded && *count == k => {
+                    input.jumped = Some(Stopwatch::new());
+                }
+                // On the ground (first hop, or a press that came too early): jump now.
+                Some(k) if k < 0 && grounded && *count == 0 => {
+                    input.jumped = Some(Stopwatch::new());
+                }
+                // Falling: press once when touchdown is |k| frames away (flat floor only).
+                Some(k) if k < 0 && !grounded && velocity.y < 0.0 => {
+                    // Floor top is y = 0.5, feet are 0.9 below the cylinder's center.
+                    let h = position.y - 0.9 - 0.5;
+                    let (v, g) = (-velocity.y, tuning.gravity);
+                    let t = (-v + (v * v + 2.0 * g * h).sqrt()) / g;
+                    let frames_left = (t * 60.0).round() as i32;
+                    if frames_left == -k && input.jumped.is_none() {
+                        input.jumped = Some(Stopwatch::new());
+                    }
+                }
+                _ => {}
+            }
+            *count += 1;
             input.crouched = script.crouch;
+            slide.button_held = script.slide_button;
             if script.push_forward {
                 input.last_movement = Some(Vec2::Y);
             }
@@ -194,12 +243,16 @@ mod tests {
         push_forward: true,
         crouch: false,
         jump: true,
+        slide_button: false,
+        press_at: None,
     };
     const COASTING: Script = Script {
         start_speed: 12.0,
         push_forward: false,
         crouch: false,
         jump: true,
+        slide_button: false,
+        press_at: None,
     };
     /// Crouch + jump held: chained slide-hops.
     const SLIDE_HOPPING: Script = Script {
@@ -307,5 +360,27 @@ mod tests {
             "downhill slide should keep accelerating: {ramp}"
         );
         assert!(flat < 6.6, "flat slide should slow down: {flat}");
+    }
+
+    /// The controller flow: slide button (A) held, jump tapped once per hop, a little early
+    /// (inside the jump buffer) or a little late.
+    #[test]
+    fn slide_hops_with_slide_button_and_taps_build_speed() {
+        let tuning = MovementTuning::default();
+        for frames in [-6, -2, 0, 2] {
+            let speed = simulate(
+                tuning.landing_ticks,
+                Script {
+                    slide_button: true,
+                    press_at: Some(frames),
+                    ..COASTING
+                },
+            );
+            println!("slide button held, jump tapped at {frames:+} frames: {speed:.2} m/s");
+            assert!(
+                speed > 1.3 * COASTING.start_speed,
+                "tap at {frames:+} frames: {speed}"
+            );
+        }
     }
 }
