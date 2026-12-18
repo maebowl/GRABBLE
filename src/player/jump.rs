@@ -147,6 +147,7 @@ mod tests {
 
         let mut controller = CharacterController::default();
         tuning.apply_to(&mut controller);
+        controller.crouch_height = super::super::CROUCH_HEIGHT;
         // Box centered at the origin, top face tilted down toward +Z.
         let slope = slope_deg.to_radians();
         app.world_mut().spawn((
@@ -164,8 +165,12 @@ mod tests {
                 LandingGate::default(),
                 slide::SlideState::default(),
                 controller,
-                Collider::cylinder(0.4, 1.8),
-                Transform::from_xyz(0.0, surface_y + 0.92, start_z),
+                Collider::cylinder(super::super::PLAYER_RADIUS, super::super::PLAYER_HEIGHT),
+                Transform::from_xyz(
+                    0.0,
+                    surface_y + super::super::PLAYER_HEIGHT / 2.0 + 0.02,
+                    start_z,
+                ),
                 LinearVelocity(Vec3::Z * script.start_speed),
             ))
             .id();
@@ -218,8 +223,8 @@ mod tests {
                 }
                 // Falling: press once when touchdown is |k| frames away (flat floor only).
                 Some(k) if k < 0 && !grounded && velocity.y < 0.0 => {
-                    // Floor top is y = 0.5, feet are 0.9 below the cylinder's center.
-                    let h = position.y - 0.9 - 0.5;
+                    // Floor top is y = 0.5, feet are half the height below the center.
+                    let h = position.y - super::super::PLAYER_HEIGHT / 2.0 - 0.5;
                     let (v, g) = (-velocity.y, tuning.gravity);
                     let t = (-v + (v * v + 2.0 * g * h).sqrt()) / g;
                     let frames_left = (t * 60.0).round() as i32;

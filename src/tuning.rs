@@ -111,6 +111,10 @@ pub struct MovementTuning {
     pub jump_buffer: f32,
     /// You can still jump this long after walking off a ledge (s).
     pub coyote_time: f32,
+    /// Camera height above the feet, standing (m).
+    pub eye_height: f32,
+    /// Camera height above the feet, crouched or sliding (m).
+    pub crouch_eye_height: f32,
     /// Fixed ticks (64 per second) of ground movement every landing gets before a buffered jump
     /// fires. More = more friction per hop = weaker bunnyhopping. See `player::jump`.
     pub landing_ticks: u32,
@@ -205,6 +209,9 @@ impl Default for MovementTuning {
             // Ahoy defaults.
             jump_buffer: 0.15,
             coyote_time: 0.1,
+            // TF2 pilot viewheight: 60 u standing, 38 u crouched.
+            eye_height: 60.0 * UNIT,
+            crouch_eye_height: 38.0 * UNIT,
             // Our own picks (mabel: bhop should be bad unless sliding). ~94 ms of friction per
             // plain landing; slide-hops lose nothing.
             landing_ticks: 6,
@@ -273,6 +280,8 @@ impl MovementTuning {
         c.step_size = self.step_size;
         c.jump_input_buffer = Duration::from_secs_f32(self.jump_buffer);
         c.coyote_time = Duration::from_secs_f32(self.coyote_time);
+        c.standing_view_height = self.eye_height;
+        c.crouch_view_height = self.crouch_eye_height;
     }
 }
 
@@ -382,6 +391,13 @@ fn tuning_window(
                             row(ui, "step size", &mut edited.step_size, 0.0..=1.0);
                             row(ui, "jump buffer (s)", &mut edited.jump_buffer, 0.0..=0.4);
                             row(ui, "coyote time (s)", &mut edited.coyote_time, 0.0..=0.4);
+                            row(ui, "eye height", &mut edited.eye_height, 0.5..=2.0);
+                            row(
+                                ui,
+                                "crouch eye height",
+                                &mut edited.crouch_eye_height,
+                                0.3..=1.5,
+                            );
                             ui.label("landing ticks");
                             ui.add(egui::Slider::new(&mut edited.landing_ticks, 0..=16));
                             ui.end_row();
