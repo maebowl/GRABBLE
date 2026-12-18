@@ -21,13 +21,14 @@
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
-use bevy_ahoy::prelude::*;
+use bevy_ahoy::{input::AccumulatedInput, prelude::*};
 use bevy_enhanced_input::prelude::*;
 
 use crate::tuning::MovementTuning;
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_observer(apply_stick_look)
+    app.add_observer(apply_stick_move)
+        .add_observer(apply_stick_look)
         .add_observer(reset_turn_ramp);
 }
 
@@ -35,6 +36,37 @@ pub(super) fn plugin(app: &mut App) {
 #[derive(Debug, InputAction)]
 #[action_output(Vec2)]
 pub struct StickLook;
+
+/// Raw left stick, -1..1 per axis. Calibrated in [`apply_stick_move`], then handed to Ahoy.
+#[derive(Debug, InputAction)]
+#[action_output(Vec2)]
+pub struct StickMove;
+
+/// Learned per-direction range of the left stick: [+X, -X, +Y, -Y]. Lives on the player.
+#[derive(Component, Debug)]
+pub struct MoveStickRange(pub [f32; 4]);
+
+impl Default for MoveStickRange {
+    fn default() -> Self {
+        Self([MIN_STICK_RANGE; 4])
+    }
+}
+
+/// Left stick -> Ahoy movement. Ahoy only uses the stick's direction (it always moves at full
+/// `speed`), so an uneven stick bends diagonals; calibrating each direction straightens them.
+fn apply_stick_move(
+    stick: On<Fire<StickMove>>,
+    tuning: Res<MovementTuning>,
+    mut players: Query<(&mut MoveStickRange, &mut AccumulatedInput)>,
+) {
+    let Ok((mut range, mut input)) = players.get_mut(stick.context) else {
+        return;
+    };
+    let calibrated = calibrate(stick.value, &mut range.0);
+    if calibrated.length() > tuning.move_dead_zone {
+        input.last_movement = Some(calibrated);
+    }
+}
 
 /// How long the right stick has been held at full tilt, and the stick's learned range.
 /// Lives on the player.

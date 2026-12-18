@@ -47,6 +47,7 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
             jump::LandingGate::default(),
             slide::SlideState::default(),
             look::TurnRamp::default(),
+            look::MoveStickRange::default(),
             controller,
             // Ahoy's docs: the KCC behaves best with a cylinder. 0.4 m radius, 1.8 m tall.
             Collider::cylinder(0.4, 1.8),
@@ -56,9 +57,11 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
             // `lock_cursor_on_start` locks the mouse to match.
             actions!(PlayerInput[
                 (
+                    // Keyboard only. The left stick goes through `look::StickMove` so it gets
+                    // the same per-direction calibration as the right stick.
                     Action::<Movement>::new(),
                     DeadZone::default(),
-                    Bindings::spawn((Cardinal::wasd_keys(), Axial::left_stick())),
+                    Bindings::spawn(Cardinal::wasd_keys()),
                 ),
                 (
                     // `Press` fires once per button press. Without a condition the action
@@ -93,6 +96,10 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
                     // zone and a response curve, all tunable in `MovementTuning`.
                     Action::<look::StickLook>::new(),
                     Bindings::spawn(Axial::right_stick()),
+                ),
+                (
+                    Action::<look::StickMove>::new(),
+                    Bindings::spawn(Axial::left_stick()),
                 ),
             ]),
             // Ahoy also has Mantle, Crane, Climbdown and Tac actions. They stay unbound, so
