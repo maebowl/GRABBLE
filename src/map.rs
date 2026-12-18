@@ -70,6 +70,9 @@ struct NodeTags {
     collider: ColliderKind,
     wallrun: bool,
     grapple: bool,
+    /// See-through surface: replaces the mesh's material alpha with this value (0..1).
+    /// For Blender shaders the glTF exporter can't translate (Glass, Transparent, Mix Shader).
+    opacity: Option<f32>,
 }
 
 /// Everything is wallrunnable and grappleable unless tagged otherwise.
@@ -79,6 +82,7 @@ impl Default for NodeTags {
             collider: ColliderKind::Trimesh,
             wallrun: true,
             grapple: true,
+            opacity: None,
         }
     }
 }
@@ -100,6 +104,7 @@ impl NodeTags {
                 "grapple" => self.grapple = true,
                 "convex" => self.collider = ColliderKind::Convex,
                 "nocollide" => self.collider = ColliderKind::None,
+                "glass" => self.opacity = Some(GLASS_OPACITY),
                 _ => break,
             }
             rest = tail.to_owned();
@@ -118,6 +123,9 @@ impl NodeTags {
         if let Some(v) = props.get("grapple") {
             self.grapple = truthy(v);
         }
+        if let Some(v) = props.get("opacity").and_then(|v| v.as_f64()) {
+            self.opacity = Some((v as f32).clamp(0.0, 1.0));
+        }
         if let Some(v) = props.get("collider").and_then(|v| v.as_str()) {
             match v.to_ascii_lowercase().as_str() {
                 "trimesh" => self.collider = ColliderKind::Trimesh,
@@ -128,6 +136,9 @@ impl NodeTags {
         }
     }
 }
+
+/// Opacity for the `glass_` name prefix.
+const GLASS_OPACITY: f32 = 0.3;
 
 /// Blender stores checkbox-style props as bools or 0/1 ints depending on how they were made.
 fn truthy(v: &serde_json::Value) -> bool {
@@ -146,6 +157,8 @@ fn on_map_ready(
     mut commands: Commands,
     children: Query<&Children>,
     nodes: Query<(Option<&Name>, Option<&GltfExtras>, Has<Mesh3d>, &Transform), Without<Player>>,
+    mesh_materials: Query<&MeshMaterial3d<StandardMaterial>>,
+    mut materials: ResMut<Assets<StandardMaterial>>,
     mut player: Query<&mut Transform, With<Player>>,
 ) {
     // Walk the tree, carrying each parent's tags and world transform down to its children.
@@ -172,6 +185,21 @@ fn on_map_ready(
 
         // In Bevy, each glTF mesh primitive is a child entity of its Blender object's node,
         // so tags set on the object (or any parent of it) reach the mesh here.
+        if is_mesh && let Some(opacity) = tags.opacity {
+            // Copy the material so other meshes sharing it stay as they are.
+            let mut material = mesh_materials
+                .get(entity)
+                .ok()
+                .and_then(|m| materials.get(&m.0))
+                .cloned()
+                .unwrap_or_default();
+            material.base_color.set_alpha(opacity);
+            material.alpha_mode = AlphaMode::Blend;
+            commands
+                .entity(entity)
+                .insert(MeshMaterial3d(materials.add(material)));
+        }
+
         if is_mesh && tags.collider != ColliderKind::None {
             let mut e = commands.entity(entity);
             e.insert(match tags.collider {
@@ -250,5 +278,17 @@ mod tests {
         t.apply_extras(r#"{"wallrun": 1, "grapple": false, "collider": "convex"}"#);
         assert!(t.wallrun && !t.grapple);
         assert_eq!(t.collider, ColliderKind::Convex);
+    }
+
+    #[test]
+    fn transparency_tags() {
+        let mut t = NodeTags::default();
+        t.apply_name("glass_Window");
+        assert_eq!(t.opacity, Some(GLASS_OPACITY));
+        t.apply_extras(r#"{"opacity": 0.6}"#);
+        assert_eq!(t.opacity, Some(0.6));
+        // Glass still collides and counts for wallrun / grapple.
+        assert!(t.wallrun && t.grapple);
+        assert_eq!(t.collider, ColliderKind::Trimesh);
     }
 }
