@@ -24,7 +24,7 @@ use bevy_ahoy::prelude::*;
 
 use crate::player::{MovementState, Player, PlayerSystems};
 
-const FOOTSTEP_VARIANTS: usize = 6;
+const FOOTSTEP_VARIANTS: usize = 10;
 const LAND_VARIANTS: usize = 3;
 
 pub(super) fn plugin(app: &mut App) {
