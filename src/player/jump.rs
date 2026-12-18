@@ -104,6 +104,12 @@ mod tests {
     }
 
     fn simulate(landing_ticks: u32, script: Script) -> f32 {
+        simulate_on(0.0, landing_ticks, script)
+    }
+
+    /// Ground is a 400 m long slope descending toward +Z at `slope_deg` (0 = flat floor). The
+    /// player starts on it at `script.start_speed`, heading downhill (+Z).
+    fn simulate_on(slope_deg: f32, landing_ticks: u32, script: Script) -> f32 {
         let tuning = MovementTuning {
             landing_ticks,
             ..default()
@@ -136,11 +142,15 @@ mod tests {
 
         let mut controller = CharacterController::default();
         tuning.apply_to(&mut controller);
+        // Box centered at the origin, top face tilted down toward +Z.
+        let slope = slope_deg.to_radians();
         app.world_mut().spawn((
             RigidBody::Static,
-            Collider::cuboid(500.0, 1.0, 500.0),
-            Transform::from_xyz(0.0, -0.5, 0.0),
+            Collider::cuboid(500.0, 1.0, 400.0),
+            Transform::from_rotation(Quat::from_rotation_x(slope)),
         ));
+        let start_z = -150.0;
+        let surface_y = (0.5 - start_z * slope.sin()) / slope.cos();
         let player = app
             .world_mut()
             .spawn((
@@ -150,8 +160,8 @@ mod tests {
                 slide::SlideState::default(),
                 controller,
                 Collider::cylinder(0.4, 1.8),
-                Transform::from_xyz(0.0, 0.92, 0.0),
-                LinearVelocity(Vec3::NEG_Z * script.start_speed),
+                Transform::from_xyz(0.0, surface_y + 0.92, start_z),
+                LinearVelocity(Vec3::Z * script.start_speed),
             ))
             .id();
 
@@ -274,5 +284,23 @@ mod tests {
             speed < MovementTuning::default().slide_end_speed,
             "slide should end: {speed}"
         );
+    }
+
+    #[test]
+    fn slides_speed_up_downhill() {
+        let ticks = MovementTuning::default().landing_ticks;
+        let start = Script {
+            start_speed: 6.6,
+            ..SLIDING
+        };
+        let flat = simulate_on(0.0, ticks, start);
+        let ramp = simulate_on(20.0, ticks, start);
+        println!("5 s sliding from 6.6 m/s: flat {flat:.2} m/s, 20 deg downhill {ramp:.2} m/s");
+        // g * sin(20 deg) is about 5.6 m/s^2 with no downhill friction: ~+16 m/s over 3 s.
+        assert!(
+            ramp > 18.0,
+            "downhill slide should keep accelerating: {ramp}"
+        );
+        assert!(flat < 6.6, "flat slide should slow down: {flat}");
     }
 }

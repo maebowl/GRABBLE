@@ -79,6 +79,9 @@ pub struct MovementTuning {
     pub slide_steer_hz: f32,
     /// Multiplier on gravity pulling you down slopes while sliding. 0 = slopes don't matter.
     pub slide_slope_gravity: f32,
+    /// Slide friction multiplier while heading straight downhill. 0 = no friction downhill, so
+    /// slides keep speeding up; 1 = same friction as flat ground (speed tops out).
+    pub slide_downhill_friction_scale: f32,
     /// Speed added when a slide starts from the ground (m/s). Not given on slide-hop landings.
     pub slide_boost: f32,
     /// Time before another slide boost can happen (s).
@@ -147,6 +150,8 @@ impl Default for MovementTuning {
             slide_friction_hz: 0.5, // 6.6 -> 2.5 m/s in ~2 s
             slide_steer_hz: 1.0,
             slide_slope_gravity: 1.0,
+            // Apex: downhill slopes counteract slide friction, so speed can build.
+            slide_downhill_friction_scale: 0.0,
             slide_boost: 1.5,
             slide_boost_cooldown: 2.0,
             // Stick look: Respawn's custom look control defaults (Apex; the same
@@ -273,6 +278,12 @@ fn tuning_window(
                     &mut edited.slide_slope_gravity,
                     0.0..=3.0,
                 );
+                row(
+                    ui,
+                    "downhill friction x",
+                    &mut edited.slide_downhill_friction_scale,
+                    0.0..=1.0,
+                );
                 row(ui, "boost (m/s)", &mut edited.slide_boost, 0.0..=10.0);
                 row(
                     ui,
@@ -295,8 +306,8 @@ fn tuning_window(
                 ));
             }
             ui.monospace(format!(
-                "  right stick range learned: {:.2} (scaled to 1.0)",
-                turn_ramp.max_seen
+                "  right stick range learned (+x -x +y -y): {:.2} {:.2} {:.2} {:.2}",
+                turn_ramp.range[0], turn_ramp.range[1], turn_ramp.range[2], turn_ramp.range[3]
             ));
             egui::Grid::new("stick").num_columns(2).show(ui, |ui| {
                 row(

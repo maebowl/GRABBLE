@@ -15,7 +15,7 @@
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
-use bevy_ahoy::{input::AccumulatedInput, prelude::*};
+use bevy_ahoy::{CharacterControllerDerivedProps, input::AccumulatedInput, prelude::*};
 use bevy_enhanced_input::prelude::{Complete, Fire, InputAction};
 
 use super::{MovementState, Player, PlayerSystems, StateTimer, jump::gate_jump_after_landing};
@@ -32,7 +32,9 @@ pub(super) fn plugin(app: &mut App) {
                     .in_set(PlayerSystems::PreMove)
                     // So a slide-hop landing is already in Slide when the landing gate checks.
                     .before(gate_jump_after_landing),
-                leave_slide_when_airborne.in_set(PlayerSystems::PostMove),
+                (glue_slide_to_slope, leave_slide_when_airborne)
+                    .chain()
+                    .in_set(PlayerSystems::PostMove),
             ),
         );
 }
@@ -105,9 +107,8 @@ fn enter_or_exit_slide(
 
         match *state {
             MovementState::Slide => {
-                if !grounded {
-                    timer.transition(&mut state, MovementState::Air);
-                } else if !crouching || speed < tuning.slide_end_speed {
+                // Leaving the ground is handled by `leave_slide_when_airborne`.
+                if !crouching || speed < tuning.slide_end_speed {
                     timer.transition(&mut state, MovementState::Ground);
                 }
             }
@@ -138,22 +139,57 @@ fn apply_slide_physics(
     time: Res<Time>,
     tuning: Res<MovementTuning>,
     default_friction: Res<DefaultFriction>,
+    spatial: SpatialQuery,
     mut players: Query<
         (
             &MovementState,
             &mut CharacterController,
             &mut LinearVelocity,
             &CharacterControllerState,
+            &CharacterControllerDerivedProps,
+            &Position,
         ),
         With<Player>,
     >,
 ) {
-    for (state, mut controller, mut velocity, kcc) in &mut players {
-        let (friction, accel) = if *state == MovementState::Slide {
+    for (state, mut controller, mut velocity, kcc, derived, position) in &mut players {
+        let sliding = *state == MovementState::Slide;
+        let (mut friction, accel) = if sliding {
             (tuning.slide_friction_hz, tuning.slide_steer_hz)
         } else {
             (tuning.friction_hz, tuning.acceleration_hz)
         };
+
+        if sliding
+            && let Some(normal) = ground_below(
+                &spatial,
+                position.0,
+                &controller,
+                derived,
+                kcc,
+                SLIDE_GROUND_PROBE,
+            )
+        {
+            // Horizontal downhill direction and slope steepness (sin of the slope angle).
+            let downhill = Vec3::new(normal.x, 0.0, normal.z);
+            let sin_slope = downhill.length();
+            if sin_slope > MIN_SLOPE_SIN {
+                let downhill = downhill / sin_slope;
+                // Full gravity along the slope (g * sin angle), applied horizontally because Ahoy
+                // keeps grounded velocity horizontal and snaps us down the surface. Moving
+                // uphill, this is the same force slowing you down.
+                let accel_along = controller.gravity * tuning.slide_slope_gravity * sin_slope;
+                velocity.0 += downhill * accel_along * time.delta_secs();
+
+                // Apex-style: going downhill cancels slide friction, so speed builds instead of
+                // settling at a terminal speed. Scaled by how directly you're heading downhill.
+                let heading = velocity.with_y(0.0).normalize_or_zero().dot(downhill);
+                if heading > 0.0 {
+                    friction *= 1.0 - heading * (1.0 - tuning.slide_downhill_friction_scale);
+                }
+            }
+        }
+
         // Ahoy scales friction by the surface's Avian friction; undo that for normal ground.
         let friction = friction / default_friction.dynamic_coefficient.max(f32::EPSILON);
         // Only write on change, so we don't trip change detection every tick.
@@ -161,33 +197,120 @@ fn apply_slide_physics(
             controller.friction_hz = friction;
             controller.acceleration_hz = accel;
         }
-
-        if *state == MovementState::Slide
-            && let Some(ground) = kcc.grounded
-        {
-            // Gravity along the ground plane. Ahoy keeps grounded velocity horizontal, so only
-            // the horizontal part matters: zero on flat ground, downhill on slopes.
-            let normal = ground.normal1.normalize_or_zero();
-            let gravity = Vec3::NEG_Y * controller.gravity * tuning.slide_slope_gravity;
-            let along_slope = gravity - normal * gravity.dot(normal);
-            velocity.0 += along_slope.with_y(0.0) * time.delta_secs();
-        }
     }
 }
 
-/// Jumping or running off a ledge ends the slide (after Ahoy moved us this tick).
+/// Surface normal of the ground under the player's center, if it's within `extra` meters below
+/// their feet. Ahoy's own ground hit can report the cylinder's flat bottom instead of the slope
+/// it's resting on, so slopes need this straight-down ray to be seen reliably.
+fn ground_below(
+    spatial: &SpatialQuery,
+    position: Vec3,
+    controller: &CharacterController,
+    derived: &CharacterControllerDerivedProps,
+    kcc: &CharacterControllerState,
+    extra: f32,
+) -> Option<Vec3> {
+    let feet = -derived.pos_to_feet_dist(kcc);
+    spatial
+        .cast_ray(
+            position,
+            Dir3::NEG_Y,
+            feet + extra,
+            true,
+            &controller.filter,
+        )
+        .map(|hit| hit.normal)
+        .filter(|normal| normal.y >= controller.min_walk_cos)
+}
+
+/// How far below the feet still counts as "on the slope" for a slide. Going fast downhill,
+/// Ahoy briefly loses ground contact every few ticks; this keeps the slide going through those.
+const SLIDE_GROUND_PROBE: f32 = 0.5;
+
+/// Below about 2 degrees, ground counts as flat (ignores tiny normal noise).
+const MIN_SLOPE_SIN: f32 = 0.035;
+
+/// Keep a fast downhill slide on the slope.
+///
+/// Ahoy keeps grounded velocity horizontal and relies on snapping down after each step. Fast
+/// enough down a slope, that snap misses (the flat-bottomed cylinder meets the slope on its
+/// edge), and the player launches off the ramp like a ski jump, losing the slide. Source and
+/// Titanfall avoid this by moving along the ground plane; here we do the equivalent snap
+/// ourselves: if a slide just lost contact, isn't moving up (not a jump), and the slope is
+/// within `SLIDE_GROUND_PROBE` below the feet, put the feet back on it.
+fn glue_slide_to_slope(
+    spatial: SpatialQuery,
+    mut players: Query<
+        (
+            &MovementState,
+            &mut Transform,
+            &mut LinearVelocity,
+            &CharacterControllerState,
+            &CharacterController,
+            &CharacterControllerDerivedProps,
+        ),
+        With<Player>,
+    >,
+) {
+    for (state, mut transform, mut velocity, kcc, controller, derived) in &mut players {
+        if *state != MovementState::Slide || kcc.grounded.is_some() || velocity.y > 0.5 {
+            continue;
+        }
+        let feet = -derived.pos_to_feet_dist(kcc);
+        let Some(hit) = spatial.cast_ray(
+            transform.translation,
+            Dir3::NEG_Y,
+            feet + SLIDE_GROUND_PROBE,
+            true,
+            &controller.filter,
+        ) else {
+            continue;
+        };
+        if hit.normal.y < controller.min_walk_cos {
+            continue;
+        }
+        let gap = hit.distance - feet - controller.move_and_slide.skin_width;
+        if gap > 0.0 {
+            transform.translation.y -= gap;
+        }
+        velocity.y = 0.0;
+    }
+}
+
+/// Jumping or running off a ledge ends the slide (after Ahoy moved us this tick). Briefly
+/// losing contact while sliding fast down a slope doesn't: ground still just below the feet and
+/// not moving upward means we're still on the slope.
 fn leave_slide_when_airborne(
+    spatial: SpatialQuery,
     mut players: Query<
         (
             &mut MovementState,
             &mut StateTimer,
             &CharacterControllerState,
+            &CharacterController,
+            &CharacterControllerDerivedProps,
+            &Position,
+            &LinearVelocity,
         ),
         With<Player>,
     >,
 ) {
-    for (mut state, mut timer, kcc) in &mut players {
-        if *state == MovementState::Slide && kcc.grounded.is_none() {
+    for (mut state, mut timer, kcc, controller, derived, position, velocity) in &mut players {
+        if *state != MovementState::Slide || kcc.grounded.is_some() {
+            continue;
+        }
+        let jumped = velocity.y > 0.5;
+        let on_slope = ground_below(
+            &spatial,
+            position.0,
+            controller,
+            derived,
+            kcc,
+            SLIDE_GROUND_PROBE,
+        )
+        .is_some();
+        if jumped || !on_slope {
             timer.transition(&mut state, MovementState::Air);
         }
     }

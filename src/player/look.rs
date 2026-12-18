@@ -4,8 +4,12 @@
 //! mouse deltas, but a held stick fires every frame, so turn speed would depend on frame rate.
 //! This handles the right stick separately, in degrees per second:
 //!
-//! 0. Range calibration: some pads (mabel's Switch Pro on macOS) never report more than ~0.7 at
-//!    full tilt. We track the largest magnitude seen and scale by it, so full tilt reads 1.0.
+//! 0. Per-direction range calibration. Switch controllers store calibration (center plus a
+//!    separate range for each of +X, -X, +Y, -Y) in the controller, and SDL's Switch driver
+//!    applies it, but Bevy's input backend (gilrs, over plain HID on macOS) doesn't, so
+//!    mabel's Switch Pro reads ~0.6 one way and ~0.8 the other. We learn the furthest each of
+//!    the four directions has gone and scale each one separately, so full tilt reads 1.0 in
+//!    every direction.
 //! 1. Radial dead zone (inner) and outer threshold: the stick reads 0 until it leaves the dead
 //!    zone and full tilt a little before the physical edge.
 //! 2. Response curve: `t^curve`, for fine aim near the center.
@@ -37,16 +41,16 @@ pub struct StickLook;
 #[derive(Component, Debug)]
 pub struct TurnRamp {
     at_edge_secs: f32,
-    /// Largest raw stick magnitude seen so far. Starts low so a short-range pad reaches full
-    /// tilt right away; grows the first time a pad goes further.
-    pub max_seen: f32,
+    /// Furthest the stick has gone in +X, -X, +Y, -Y. Starts low so a short-range pad reaches
+    /// full tilt right away; each grows the first time the stick goes further that way.
+    pub range: [f32; 4],
 }
 
 impl Default for TurnRamp {
     fn default() -> Self {
         Self {
             at_edge_secs: 0.0,
-            max_seen: MIN_STICK_RANGE,
+            range: [MIN_STICK_RANGE; 4],
         }
     }
 }
@@ -68,10 +72,7 @@ fn apply_stick_look(
         return;
     };
 
-    // Calibrate: scale by the biggest magnitude this stick has reported.
-    let raw_len = look.value.length();
-    ramp.max_seen = ramp.max_seen.max(raw_len.min(1.0));
-    let calibrated = look.value / ramp.max_seen;
+    let calibrated = calibrate(look.value, &mut ramp.range);
 
     let (shaped, at_edge) = shape_stick(
         calibrated,
@@ -116,6 +117,16 @@ fn reset_turn_ramp(look: On<Complete<StickLook>>, mut ramps: Query<&mut TurnRamp
     }
 }
 
+/// Learn and apply per-direction range: [+X, -X, +Y, -Y].
+fn calibrate(raw: Vec2, range: &mut [f32; 4]) -> Vec2 {
+    let mut axis = |value: f32, pos: usize, neg: usize| {
+        let slot = if value >= 0.0 { pos } else { neg };
+        range[slot] = range[slot].max(value.abs().min(1.0));
+        (value / range[slot]).clamp(-1.0, 1.0)
+    };
+    Vec2::new(axis(raw.x, 0, 1), axis(raw.y, 2, 3))
+}
+
 /// Radial dead zone and outer threshold, rescaled to 0..1, then a power curve.
 /// Also returns whether the stick is at full tilt.
 fn shape_stick(raw: Vec2, dead_zone: f32, outer_threshold: f32, curve: f32) -> (Vec2, bool) {
@@ -130,8 +141,22 @@ fn shape_stick(raw: Vec2, dead_zone: f32, outer_threshold: f32, curve: f32) -> (
 
 #[cfg(test)]
 mod tests {
-    use super::shape_stick;
+    use super::{MIN_STICK_RANGE, calibrate, shape_stick};
     use bevy::math::Vec2;
+
+    #[test]
+    fn uneven_stick_is_calibrated_per_direction() {
+        let mut range = [MIN_STICK_RANGE; 4];
+        // A pad that reaches 0.6 to the right but 0.8 to the left.
+        calibrate(Vec2::new(0.6, 0.0), &mut range);
+        calibrate(Vec2::new(-0.8, 0.0), &mut range);
+        assert_eq!(calibrate(Vec2::new(0.6, 0.0), &mut range), Vec2::X);
+        assert_eq!(calibrate(Vec2::new(-0.8, 0.0), &mut range), Vec2::NEG_X);
+        assert_eq!(
+            calibrate(Vec2::new(0.3, 0.0), &mut range),
+            Vec2::new(0.5, 0.0)
+        );
+    }
 
     #[test]
     fn stick_shaping() {
