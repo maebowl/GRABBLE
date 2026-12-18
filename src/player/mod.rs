@@ -56,7 +56,13 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
                     Bindings::spawn((Cardinal::wasd_keys(), Axial::left_stick())),
                 ),
                 (
+                    // `Press` fires once per button press. Without a condition the action
+                    // fires every frame while held, and Ahoy treats each fire as a fresh jump:
+                    // holding auto-hops, so you never stay grounded long enough for ground
+                    // accel or friction, and the buffered input jumps again after release.
+                    // Ahoy's own playground example binds Jump the same way.
                     Action::<Jump>::new(),
+                    bevy_enhanced_input::prelude::Press::default(),
                     bindings![KeyCode::Space, GamepadButton::South],
                 ),
                 (
