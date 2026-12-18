@@ -44,6 +44,7 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
             Player,
             MovementState::default(),
             jump::LandingGate::default(),
+            look::TurnRamp::default(),
             controller,
             // Ahoy's docs: the KCC behaves best with a cylinder. 0.4 m radius, 1.8 m tall.
             Collider::cylinder(0.4, 1.8),

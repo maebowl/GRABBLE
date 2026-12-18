@@ -67,8 +67,17 @@ pub struct MovementTuning {
     /// Right stick turn speed at full tilt, degrees per second.
     pub stick_yaw_speed: f32,
     pub stick_pitch_speed: f32,
+    /// Extra turn speed (deg/s) that fades in while the stick is held at full tilt.
+    pub stick_turn_extra_yaw: f32,
+    pub stick_turn_extra_pitch: f32,
+    /// How long the extra turn speed takes to fade in (s).
+    pub stick_turn_ramp_time: f32,
+    /// How long the stick must sit at full tilt before the ramp starts (s).
+    pub stick_turn_ramp_delay: f32,
     /// Right stick radial dead zone, 0..1.
     pub stick_dead_zone: f32,
+    /// Stick reads full tilt this far before the physical edge, 0..1.
+    pub stick_outer_threshold: f32,
     /// Right stick response curve exponent. 1 = linear, higher = finer aim near center.
     pub stick_curve: f32,
     /// Flip right stick vertical look.
@@ -109,9 +118,19 @@ impl Default for MovementTuning {
             // Our own guess: ~31 ms of ground contact per landing. Raise for more speed loss
             // per hop, 0 for Source-style bhop.
             landing_ticks: 2,
-            stick_yaw_speed: 240.0,
-            stick_pitch_speed: 170.0,
-            stick_dead_zone: 0.12,
+            // Stick look: Respawn's custom look control defaults (Apex; the same
+            // `gamepad_custom_*` settings exist in Titanfall 2), read from an untouched Apex
+            // profile.cfg with `gamepad_custom_enabled "0"`.
+            stick_yaw_speed: 160.0,      // gamepad_custom_hip_yaw
+            stick_pitch_speed: 120.0,    // gamepad_custom_hip_pitch
+            stick_turn_extra_yaw: 220.0, // gamepad_custom_hip_turn_yaw
+            stick_turn_extra_pitch: 0.0, // gamepad_custom_hip_turn_pitch
+            stick_turn_ramp_time: 0.33,  // gamepad_custom_hip_turn_time
+            stick_turn_ramp_delay: 0.0,  // gamepad_custom_hip_turn_delay
+            stick_dead_zone: 0.15,       // gamepad_custom_deadzone_in
+            stick_outer_threshold: 0.02, // gamepad_custom_deadzone_out
+            // Respawn's curve setting (10) is on its own scale with no published formula, so
+            // this exponent is our own pick: half tilt = quarter speed.
             stick_curve: 2.0,
             stick_invert_y: false,
         }
@@ -227,7 +246,37 @@ fn tuning_window(
                     &mut edited.stick_pitch_speed,
                     30.0..=720.0,
                 );
+                row(
+                    ui,
+                    "turn extra yaw",
+                    &mut edited.stick_turn_extra_yaw,
+                    0.0..=500.0,
+                );
+                row(
+                    ui,
+                    "turn extra pitch",
+                    &mut edited.stick_turn_extra_pitch,
+                    0.0..=500.0,
+                );
+                row(
+                    ui,
+                    "turn ramp time (s)",
+                    &mut edited.stick_turn_ramp_time,
+                    0.0..=1.0,
+                );
+                row(
+                    ui,
+                    "turn ramp delay (s)",
+                    &mut edited.stick_turn_ramp_delay,
+                    0.0..=1.0,
+                );
                 row(ui, "dead zone", &mut edited.stick_dead_zone, 0.0..=0.5);
+                row(
+                    ui,
+                    "outer threshold",
+                    &mut edited.stick_outer_threshold,
+                    0.0..=0.3,
+                );
                 row(ui, "response curve", &mut edited.stick_curve, 1.0..=4.0);
                 ui.label("invert Y");
                 ui.checkbox(&mut edited.stick_invert_y, "");
