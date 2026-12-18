@@ -1,7 +1,7 @@
 //! Every movement value in one resource, edited live in an egui window.
 //!
 //! `MovementTuning` is the source of truth. When it changes, `sync_to_controllers` copies it into
-//! Ahoy's `CharacterController` on the player. Add your own slide/wallrun/grapple values here
+//! Ahoy's `CharacterController` on the player. Add your own grapple values here
 //! too, so all game-feel numbers stay in one window.
 //!
 //! Units follow Ahoy (Source-engine style): speeds in m/s, gravity in m/s^2, and the `*_hz` rates
@@ -157,6 +157,34 @@ pub struct MovementTuning {
     /// A slide-jump never pushes horizontal speed past this (m/s).
     pub slide_jump_speed_cap: f32,
 
+    /// Wallrun (see `player::wallrun`). Longest a run lasts (s).
+    pub wallrun_time_limit: f32,
+    /// Holding the stick forward speeds you up along the wall to this (m/s). Faster entries keep
+    /// their speed.
+    pub wallrun_max_speed: f32,
+    /// How fast you reach `wallrun_max_speed` (m/s^2).
+    pub wallrun_accel: f32,
+    /// Need at least this much speed along the wall to start, and to keep running (m/s).
+    pub wallrun_min_speed: f32,
+    /// Climb speed when looking straight up (m/s); looking down sinks.
+    pub wallrun_max_vertical_speed: f32,
+    /// How fast vertical speed changes on the wall (m/s^2).
+    pub wallrun_vertical_accel: f32,
+    /// Sinking starts at this fraction of the time limit...
+    pub wallrun_sink_start: f32,
+    /// ...and reaches this downward speed at the time limit (m/s).
+    pub wallrun_sink_speed: f32,
+    /// Wall jump: speed away from the wall (m/s)...
+    pub wallrun_jump_out_speed: f32,
+    /// ...upward speed (m/s)...
+    pub wallrun_jump_up_speed: f32,
+    /// ...and extra speed toward where the left stick points (m/s).
+    pub wallrun_jump_input_speed: f32,
+    /// Camera tilt while wallrunning (degrees).
+    pub wallrun_camera_roll: f32,
+    /// Time for the tilt to settle (s).
+    pub wallrun_roll_time: f32,
+
     /// Right stick turn speed at full tilt, degrees per second.
     pub stick_yaw_speed: f32,
     pub stick_pitch_speed: f32,
@@ -244,6 +272,21 @@ impl Default for MovementTuning {
             slide_jump_height_mult: 1.25,
             slide_jump_window: 0.2,
             slide_jump_speed_cap: 33.0,
+            // Wallrun: Titanfall 2 multiplayer pilot (`pilot_mp.set`) unless noted.
+            wallrun_time_limit: 1.75,                 // wallrun_timeLimit
+            wallrun_max_speed: 420.0 * UNIT,          // wallrunMaxSpeedHorizontal
+            wallrun_accel: 1500.0 * UNIT,             // wallrunAccelerateHorizontal
+            wallrun_min_speed: 3.0,                   // our pick, ~half sprint
+            wallrun_max_vertical_speed: 225.0 * UNIT, // wallrunMaxSpeedVertical
+            wallrun_vertical_accel: 360.0 * UNIT,     // wallrunAccelerateVertical
+            wallrun_sink_start: 0.5,                  // our pick
+            wallrun_sink_speed: 2.0,                  // our pick
+            wallrun_jump_out_speed: 205.0 * UNIT,     // wallrunJumpOutwardSpeed
+            wallrun_jump_up_speed: 230.0 * UNIT,      // wallrunJumpUpSpeed
+            wallrun_jump_input_speed: 80.0 * UNIT,    // wallrunJumpInputDirSpeed
+            // Momentum Mod's Titanfall-style wallrun, sv_wallrun_roll. TF2's isn't published.
+            wallrun_camera_roll: 14.0,
+            wallrun_roll_time: 0.2, // our pick
             // Stick look: Respawn's custom look control defaults (Apex; the same
             // `gamepad_custom_*` settings exist in Titanfall 2), read from an untouched Apex
             // profile.cfg with `gamepad_custom_enabled "0"`.
@@ -467,6 +510,45 @@ fn tuning_window(
                                 &mut edited.slide_boost_cooldown,
                                 0.0..=5.0,
                             );
+                        });
+                    });
+                egui::CollapsingHeader::new("Wallrun")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        egui::Grid::new("wallrun").num_columns(2).show(ui, |ui| {
+                            row(ui, "time limit (s)", &mut edited.wallrun_time_limit, 0.2..=6.0);
+                            row(ui, "max speed", &mut edited.wallrun_max_speed, 1.0..=30.0);
+                            row(ui, "accel", &mut edited.wallrun_accel, 0.0..=80.0);
+                            row(ui, "min speed", &mut edited.wallrun_min_speed, 0.0..=10.0);
+                            row(
+                                ui,
+                                "climb speed (look up)",
+                                &mut edited.wallrun_max_vertical_speed,
+                                0.0..=15.0,
+                            );
+                            row(
+                                ui,
+                                "vertical accel",
+                                &mut edited.wallrun_vertical_accel,
+                                0.0..=40.0,
+                            );
+                            row(ui, "sink start (x time)", &mut edited.wallrun_sink_start, 0.0..=1.0);
+                            row(ui, "sink speed", &mut edited.wallrun_sink_speed, 0.0..=10.0);
+                            row(
+                                ui,
+                                "wall-jump out",
+                                &mut edited.wallrun_jump_out_speed,
+                                0.0..=15.0,
+                            );
+                            row(ui, "wall-jump up", &mut edited.wallrun_jump_up_speed, 0.0..=15.0);
+                            row(
+                                ui,
+                                "wall-jump stick dir",
+                                &mut edited.wallrun_jump_input_speed,
+                                0.0..=10.0,
+                            );
+                            row(ui, "camera tilt (deg)", &mut edited.wallrun_camera_roll, 0.0..=30.0);
+                            row(ui, "tilt time (s)", &mut edited.wallrun_roll_time, 0.01..=1.0);
                         });
                     });
                 egui::CollapsingHeader::new("Gamepad look")

@@ -15,6 +15,7 @@ pub mod jump;
 pub mod look;
 pub mod slide;
 pub mod state;
+pub mod wallrun;
 
 pub use state::{MovementState, PlayerSystems, StateTimer};
 
@@ -25,6 +26,7 @@ pub(super) fn plugin(app: &mut App) {
         jump::plugin,
         slide::plugin,
         air::plugin,
+        wallrun::plugin,
     ))
     .add_input_context::<PlayerInput>()
     .add_systems(Startup, (spawn_player, lock_cursor_on_start))
