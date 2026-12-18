@@ -34,6 +34,7 @@ Case doesn't matter, and Blender's `.001` endings are fine.
 | `nograpple_` | The grappling hook can't attach to it                     |
 | `convex_`    | Collider is a convex hull instead of the exact mesh       |
 | `nocollide_` | No collider at all (decoration only)                      |
+| `glass_`     | See-through (30% opaque), still solid. See *Transparent surfaces* |
 | `wall_`, `grapple_` | Switch a tag back on for a child under a `nowall_` / `nograpple_` parent |
 
 Examples: `nograpple_Window`, `nowall_nograpple_Fence.003`, `nocollide_Bushes`.
@@ -47,9 +48,27 @@ In **Object Properties > Custom Properties**, add:
 | `wallrun`  | Bool or Int   | off / 0 = can't wallrun, on / 1 = can (default) |
 | `grapple`  | Bool or Int   | off / 0 = can't hook, on / 1 = can (default)    |
 | `collider` | String        | `trimesh` (default), `convex`, or `none`   |
+| `opacity`  | Float         | 0 to 1; makes the surface see-through at that opacity |
 
 Custom properties win over name prefixes, so a child can switch back on a tag its parent turned
 off (for example `wallrun = 1` on one pillar under `nowall_Pillars`).
+
+### Transparent surfaces
+
+The glTF exporter only understands the **Principled BSDF** shader. Glass BSDF, Transparent BSDF
+and Mix Shader setups export as a blank material, so the wall shows up as plain opaque white in game.
+
+To make transparency come through from Blender:
+
+1. Use a **Principled BSDF** as the material's only shader (straight into Material Output).
+2. Set its **Alpha** below 1 (for example 0.3). Leave the Alpha socket unconnected, or drive it
+   with a texture. The exporter then writes the material as blended (glTF `BLEND`).
+3. For hard cutouts (fences, grates) instead of see-through, put a Math node set to **Round**
+   between the alpha source and the Alpha socket. That exports as `MASK`.
+
+If the shader can't be changed, tag the object instead: name prefix `glass_`, or the custom
+property `opacity` (0 to 1). The game then makes that mesh see-through at load time, whatever the
+material says. Transparent surfaces keep their collider, and they still count for wallruns and the grapple.
 
 ### Player spawn
 
