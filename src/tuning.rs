@@ -111,6 +111,7 @@ fn tuning_window(
     mut contexts: EguiContexts,
     mut tuning: ResMut<MovementTuning>,
     player: Single<(&MovementState, &StateTimer, &LinearVelocity), With<Player>>,
+    gamepads: Query<(Entity, Option<&Name>, &Gamepad)>,
 ) -> Result {
     let (state, timer, velocity) = *player;
     let horizontal_speed = velocity.with_y(0.0).length();
@@ -153,6 +154,16 @@ fn tuning_window(
 
             ui.separator();
             ui.label("Gamepad look");
+            // Raw stick values from Bevy, before any of our shaping. Pushing a stick up
+            // should read y = +1. Useful for checking a controller's mapping.
+            for (entity, name, pad) in &gamepads {
+                let (l, r) = (pad.left_stick(), pad.right_stick());
+                ui.monospace(name.map_or_else(|| format!("{entity}"), |n| n.to_string()));
+                ui.monospace(format!(
+                    "  L {:+.2} {:+.2}   R {:+.2} {:+.2}",
+                    l.x, l.y, r.x, r.y
+                ));
+            }
             egui::Grid::new("stick").num_columns(2).show(ui, |ui| {
                 row(
                     ui,
