@@ -18,8 +18,8 @@ pub use state::{MovementState, StateTimer};
 pub(super) fn plugin(app: &mut App) {
     app.add_plugins((state::plugin, look::plugin))
         .add_input_context::<PlayerInput>()
-        .add_systems(Startup, spawn_player)
-        .add_systems(Update, toggle_ui_mode);
+        .add_systems(Startup, (spawn_player, lock_cursor_on_start))
+        .add_systems(Update, (toggle_ui_mode, log_gamepad_connections));
 }
 
 /// Marker for the player entity.
@@ -47,8 +47,8 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
             Collider::cylinder(0.4, 1.8),
             Transform::from_translation(SPAWN_POINT),
             PlayerInput,
-            // Start in UI mode (cursor free). Press Start or click the world to take control.
-            ContextActivity::<PlayerInput>::INACTIVE,
+            // Start in play mode, so a controller works right away with no click needed.
+            // `lock_cursor_on_start` locks the mouse to match.
             actions!(PlayerInput[
                 (
                     Action::<Movement>::new(),
@@ -140,4 +140,23 @@ fn toggle_ui_mode(
         .entity(*player)
         .insert(ContextActivity::<PlayerInput>::new(play));
     Ok(())
+}
+
+fn lock_cursor_on_start(mut cursor: Single<&mut CursorOptions>) {
+    cursor.grab_mode = CursorGrabMode::Locked;
+    cursor.visible = false;
+}
+
+/// Prints controller connects/disconnects to the terminal, to check the OS sees the pad.
+fn log_gamepad_connections(
+    mut events: MessageReader<bevy::input::gamepad::GamepadConnectionEvent>,
+) {
+    for event in events.read() {
+        match &event.connection {
+            bevy::input::gamepad::GamepadConnection::Connected { name, .. } => {
+                info!("gamepad connected: {name}")
+            }
+            bevy::input::gamepad::GamepadConnection::Disconnected => info!("gamepad disconnected"),
+        }
+    }
 }

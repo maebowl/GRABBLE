@@ -6,7 +6,7 @@ First-person movement sandbox: Bevy 0.19, Avian 0.7, bevy_ahoy 0.2, bevy_enhance
 cargo run
 ```
 
-Controller first. Press **Start** (or click the window) to take control.
+Controller first. The game starts in play mode. **Start** (or Tab / Esc) opens the tuning UI and frees the cursor; Start again or a click returns to play. Connected controllers are logged in the terminal (`gamepad connected: ...`).
 
 | | Gamepad | Keyboard / mouse |
 |---|---|---|
