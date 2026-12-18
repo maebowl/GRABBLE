@@ -1,0 +1,22 @@
+[package]
+name = "grabble"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+# Pinned to the minor versions we confirmed work together on Bevy 0.19.
+# If you bump one, bump them together and re-run `cargo tree -d`.
+bevy = "0.19"
+avian3d = "0.7"
+# `pickup` (avian_pickup, a Half-Life-style gravity gun) is on by default. We don't need it.
+bevy_ahoy = { version = "0.2", default-features = false }
+bevy_enhanced_input = "0.26"
+bevy_egui = "0.40"
+
+# Bevy is very slow in pure debug builds. Optimize dependencies fully and our own code a little,
+# so debug builds stay playable while still compiling our crate quickly.
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

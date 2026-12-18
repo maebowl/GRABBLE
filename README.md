@@ -1,0 +1,27 @@
+# GRABBLE
+
+First-person movement sandbox: Bevy 0.19, Avian 0.7, bevy_ahoy 0.2, bevy_enhanced_input 0.26, bevy_egui 0.40.
+
+```sh
+cargo run
+```
+
+Click the window to take control. **WASD** move, **Space** jump, **Ctrl / C** crouch, mouse look.
+**Tab / Esc** frees the cursor so you can drag the sliders in the *Movement tuning* window.
+
+## Where things go
+
+- `src/level.rs`: greybox test level (floor, 20 degree ramp, 1 m and 2.2 m ledges, 60 m wall, 20 m pillars).
+- `src/tuning.rs`: `MovementTuning`, the single resource for every movement number, plus the egui window.
+- `src/player/mod.rs`: player spawn, input bindings, cursor / UI mode.
+- `src/player/state.rs`: `MovementState` state machine and the `PlayerSystems::{PreMove, PostMove}` sets.
+  Read the module docs before adding slide / wallrun / mantle / grapple.
+
+## Dependency notes
+
+- `bevy_ahoy` is built with `default-features = false` to drop `avian_pickup` (gravity gun), which we don't use.
+- `Cargo.lock` pins `glam` to 0.32.1. Avian's BVH crate (`obvhs`) accepts it, so this keeps a single `glam`
+  shared with Bevy. If `cargo update` brings back a second `glam`, run
+  `cargo update -p glam@<newer> --precise 0.32.1`.
+- `cargo tree -d` still lists generic duplicates (`thiserror`, `syn`, `hashbrown`, ...) from deep in the
+  ecosystem; none are Bevy or Avian crates.

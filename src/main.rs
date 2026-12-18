@@ -1,0 +1,40 @@
+//! GRABBLE: first-person movement sandbox.
+//!
+//! Module map:
+//! - `level`:  greybox test level built from primitive meshes + Avian colliders.
+//! - `player`: player spawn, input bindings, cursor handling, and the movement state machine.
+//! - `tuning`: one `MovementTuning` resource, edited live through an egui window.
+
+use avian3d::prelude::*;
+use bevy::prelude::*;
+use bevy_ahoy::prelude::*;
+use bevy_egui::EguiPlugin;
+use bevy_enhanced_input::prelude::*;
+
+mod level;
+mod player;
+mod tuning;
+
+fn main() -> AppExit {
+    App::new()
+        .add_plugins((
+            DefaultPlugins,
+            // Avian: the physics engine. Runs collision detection and the solver in
+            // `FixedPostUpdate`. The player is a *kinematic* body, so Avian does not move it,
+            // but Ahoy uses Avian's shape casts (move-and-slide) to collide with the world.
+            PhysicsPlugins::default(),
+            // Enhanced Input: maps raw keys/mouse/gamepad to typed "actions" (Movement, Jump...)
+            // grouped in "contexts" (here, `PlayerInput`). Contexts can be switched on and off,
+            // which is how we pause player input while the tuning UI has the cursor.
+            EnhancedInputPlugin,
+            // Ahoy: a Source/Quake-style kinematic character controller (KCC) on top of Avian.
+            // It reads Enhanced Input actions, and each fixed tick it applies friction,
+            // acceleration, gravity and jumping to `LinearVelocity`, then move-and-slides the
+            // collider. Also ships the first-person camera that follows the player.
+            AhoyPlugins::default(),
+            // egui: immediate-mode debug UI. Used for the live movement tuning window.
+            EguiPlugin::default(),
+        ))
+        .add_plugins((level::plugin, player::plugin, tuning::plugin))
+        .run()
+}
