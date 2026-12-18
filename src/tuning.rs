@@ -89,6 +89,15 @@ pub struct MovementTuning {
     pub slide_boost: f32,
     /// Time before another slide boost can happen (s).
     pub slide_boost_cooldown: f32,
+    /// Slide-jump (Satisfactory's "boost jump"): jumping while sliding, or within
+    /// `slide_jump_window` after a slide ends, multiplies horizontal speed by this...
+    pub slide_jump_speed_mult: f32,
+    /// ...and jump speed (so height) by this.
+    pub slide_jump_height_mult: f32,
+    /// Grace period after a slide ends where a jump still counts as a slide-jump (s).
+    pub slide_jump_window: f32,
+    /// A slide-jump never pushes horizontal speed past this (m/s).
+    pub slide_jump_speed_cap: f32,
 
     /// Right stick turn speed at full tilt, degrees per second.
     pub stick_yaw_speed: f32,
@@ -157,17 +166,27 @@ impl Default for MovementTuning {
             slide_slope_gravity: 1.0,
             // Apex: downhill slopes counteract slide friction, so speed can build.
             slide_downhill_friction_scale: 0.0,
-            slide_boost: 1.5,
+            // Apex slideboost: +150 u/s on slide start, 2 s cooldown.
+            slide_boost: 150.0 * UNIT,
             slide_boost_cooldown: 2.0,
+            // Satisfactory's boost jump. Its multipliers and window are Blueprint defaults
+            // that aren't published, so these are our picks; the 33 m/s cap is vanilla.
+            slide_jump_speed_mult: 1.12,
+            slide_jump_height_mult: 1.25,
+            slide_jump_window: 0.2,
+            slide_jump_speed_cap: 33.0,
             // Stick look: Respawn's custom look control defaults (Apex; the same
             // `gamepad_custom_*` settings exist in Titanfall 2), read from an untouched Apex
             // profile.cfg with `gamepad_custom_enabled "0"`.
-            stick_yaw_speed: 160.0,      // gamepad_custom_hip_yaw
-            stick_pitch_speed: 120.0,    // gamepad_custom_hip_pitch
-            stick_turn_extra_yaw: 220.0, // gamepad_custom_hip_turn_yaw
+            stick_yaw_speed: 160.0,   // gamepad_custom_hip_yaw
+            stick_pitch_speed: 120.0, // gamepad_custom_hip_pitch
+            // Turn ramp toned down from Respawn's 220 / 0.33 s / 0 s: with a full-range stick it
+            // felt like the camera swings (mabel). Gentler boost, later and slower to kick in,
+            // so quick flicks never trigger it.
+            stick_turn_extra_yaw: 90.0, // Respawn: 220 (gamepad_custom_hip_turn_yaw)
             stick_turn_extra_pitch: 0.0, // gamepad_custom_hip_turn_pitch
-            stick_turn_ramp_time: 0.33,  // gamepad_custom_hip_turn_time
-            stick_turn_ramp_delay: 0.0,  // gamepad_custom_hip_turn_delay
+            stick_turn_ramp_time: 0.5,  // Respawn: 0.33 (gamepad_custom_hip_turn_time)
+            stick_turn_ramp_delay: 0.15, // Respawn: 0 (gamepad_custom_hip_turn_delay)
             // Same inner dead zone as the look stick.
             move_dead_zone: 0.15,
             stick_dead_zone: 0.15,       // gamepad_custom_deadzone_in
@@ -301,6 +320,30 @@ fn tuning_window(
                     0.0..=1.0,
                 );
                 row(ui, "boost (m/s)", &mut edited.slide_boost, 0.0..=10.0);
+                row(
+                    ui,
+                    "slide-jump speed x",
+                    &mut edited.slide_jump_speed_mult,
+                    1.0..=2.0,
+                );
+                row(
+                    ui,
+                    "slide-jump height x",
+                    &mut edited.slide_jump_height_mult,
+                    1.0..=2.0,
+                );
+                row(
+                    ui,
+                    "slide-jump window (s)",
+                    &mut edited.slide_jump_window,
+                    0.0..=1.0,
+                );
+                row(
+                    ui,
+                    "slide-jump speed cap",
+                    &mut edited.slide_jump_speed_cap,
+                    5.0..=60.0,
+                );
                 row(
                     ui,
                     "boost cooldown (s)",

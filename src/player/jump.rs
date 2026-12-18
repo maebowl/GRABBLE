@@ -256,16 +256,21 @@ mod tests {
     }
 
     #[test]
-    fn slide_hops_keep_speed_plain_hops_dont() {
+    fn slide_hops_build_speed_plain_hops_dont() {
         let tuning = MovementTuning::default();
         let plain = simulate(tuning.landing_ticks, COASTING);
         let slide_hops = simulate(tuning.landing_ticks, SLIDE_HOPPING);
         println!(
             "5 s of hopping from 12 m/s: plain {plain:.2} m/s, slide-hops {slide_hops:.2} m/s"
         );
+        // Each slide-jump multiplies speed (Satisfactory boost jump), up to the cap.
         assert!(
-            slide_hops > 0.9 * COASTING.start_speed,
-            "slide-hops keep speed: {slide_hops}"
+            slide_hops > 1.3 * COASTING.start_speed,
+            "slide-hops build speed: {slide_hops}"
+        );
+        assert!(
+            slide_hops <= tuning.slide_jump_speed_cap + 0.01,
+            "capped: {slide_hops}"
         );
         assert!(
             plain < 0.5 * COASTING.start_speed,

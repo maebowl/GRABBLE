@@ -32,7 +32,11 @@ pub(super) fn plugin(app: &mut App) {
                     .in_set(PlayerSystems::PreMove)
                     // So a slide-hop landing is already in Slide when the landing gate checks.
                     .before(gate_jump_after_landing),
-                (glue_slide_to_slope, leave_slide_when_airborne)
+                (
+                    apply_slide_jump,
+                    glue_slide_to_slope,
+                    leave_slide_when_airborne,
+                )
                     .chain()
                     .in_set(PlayerSystems::PostMove),
             ),
@@ -65,6 +69,10 @@ pub struct SlideState {
     since_boost: f32,
     /// Slide button currently held.
     pub button_held: bool,
+    /// Seconds since the player was last in Slide (0 while sliding).
+    since_slide: f32,
+    /// A jump is pending this tick that counts as a slide-jump.
+    boost_jump_pending: bool,
 }
 
 impl Default for SlideState {
@@ -73,6 +81,8 @@ impl Default for SlideState {
             grounded_ticks: 0,
             since_boost: f32::INFINITY,
             button_held: false,
+            since_slide: f32::INFINITY,
+            boost_jump_pending: false,
         }
     }
 }
@@ -130,6 +140,18 @@ fn enter_or_exit_slide(
         if *state == MovementState::Slide {
             input.crouched = true;
         }
+
+        // After this tick's transitions, so a landing that starts a slide counts as sliding.
+        slide.since_slide = if *state == MovementState::Slide {
+            0.0
+        } else {
+            slide.since_slide + time.delta_secs()
+        };
+
+        // A jump from the ground while sliding, or just after, is a slide-jump. Ahoy decides
+        // whether it actually jumps this tick; `apply_slide_jump` checks after it moved us.
+        slide.boost_jump_pending =
+            grounded && input.jumped.is_some() && slide.since_slide <= tuning.slide_jump_window;
     }
 }
 
@@ -230,6 +252,37 @@ const SLIDE_GROUND_PROBE: f32 = 0.5;
 
 /// Below about 2 degrees, ground counts as flat (ignores tiny normal noise).
 const MIN_SLOPE_SIN: f32 = 0.035;
+
+/// Satisfactory-style boost jump: if Ahoy just jumped us out of (or right after) a slide,
+/// multiply horizontal speed and jump speed. Chained slide-hops build speed up to the cap.
+fn apply_slide_jump(
+    tuning: Res<MovementTuning>,
+    mut players: Query<
+        (
+            &mut SlideState,
+            &mut LinearVelocity,
+            &CharacterControllerState,
+        ),
+        With<Player>,
+    >,
+) {
+    for (mut slide, mut velocity, kcc) in &mut players {
+        if !std::mem::take(&mut slide.boost_jump_pending) {
+            continue;
+        }
+        // Ahoy jumped if we're airborne and moving up after its move.
+        if kcc.grounded.is_some() || velocity.y <= 0.0 {
+            continue;
+        }
+        let horizontal = velocity.with_y(0.0);
+        let speed = horizontal.length();
+        let boosted = (speed * tuning.slide_jump_speed_mult).min(tuning.slide_jump_speed_cap);
+        if boosted > speed {
+            velocity.0 = horizontal * (boosted / speed) + Vec3::Y * velocity.y;
+        }
+        velocity.y *= tuning.slide_jump_height_mult;
+    }
+}
 
 /// Keep a fast downhill slide on the slope.
 ///
