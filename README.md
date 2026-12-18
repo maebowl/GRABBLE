@@ -3,8 +3,11 @@
 First-person movement sandbox: Bevy 0.19, Avian 0.7, bevy_ahoy 0.2, bevy_enhanced_input 0.26, bevy_egui 0.40.
 
 ```sh
-cargo run
+cargo run                              # built-in primitive test level
+cargo run -- --map maps/example.glb    # a Blender glTF map from assets/
 ```
+
+Making maps in Blender: see [docs/map-authoring.md](docs/map-authoring.md).
 
 Controller first. The game starts in play mode. **Start** (or Tab / Esc) opens the tuning UI and frees the cursor; Start again or a click returns to play. Connected controllers are logged in the terminal (`gamepad connected: ...`).
 
@@ -20,7 +23,8 @@ The tuning window itself needs a mouse (egui has no gamepad navigation). It's a 
 
 ## Where things go
 
-- `src/level.rs`: greybox test level (floor, 20 degree ramp, 1 m and 2.2 m ledges, 60 m wall, 20 m pillars).
+- `src/map.rs`: glTF map loading, mesh colliders, opt-out surface tags (`NoWallrun` / `NoGrapple`).
+- `src/level.rs`: level choice (`--map`) and the greybox test level (floor, 20 degree ramp, 1 m and 2.2 m ledges, 60 m wall, 20 m pillars).
 - `src/tuning.rs`: `MovementTuning`, the single resource for every movement number, plus the egui window.
 - `src/player/mod.rs`: player spawn, input bindings, cursor / UI mode.
 - `src/player/look.rs`: right-stick look (deg/s, radial dead zone, response curve).

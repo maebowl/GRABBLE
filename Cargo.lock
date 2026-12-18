@@ -3292,6 +3292,7 @@ dependencies = [
  "bevy_enhanced_input",
  "ron",
  "serde",
+ "serde_json",
 ]
 
 [[package]]
