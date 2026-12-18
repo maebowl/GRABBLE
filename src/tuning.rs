@@ -46,6 +46,16 @@ pub struct MovementTuning {
     pub jump_height: f32,
     /// Speed multiplier while crouched.
     pub crouch_speed_scale: f32,
+
+    /// Right stick turn speed at full tilt, degrees per second.
+    pub stick_yaw_speed: f32,
+    pub stick_pitch_speed: f32,
+    /// Right stick radial dead zone, 0..1.
+    pub stick_dead_zone: f32,
+    /// Right stick response curve exponent. 1 = linear, higher = finer aim near center.
+    pub stick_curve: f32,
+    /// Flip right stick vertical look.
+    pub stick_invert_y: bool,
 }
 
 impl Default for MovementTuning {
@@ -63,11 +73,17 @@ impl Default for MovementTuning {
             gravity: c.gravity,
             jump_height: c.jump_height,
             crouch_speed_scale: c.crouch_speed_scale,
+            stick_yaw_speed: 240.0,
+            stick_pitch_speed: 170.0,
+            stick_dead_zone: 0.12,
+            stick_curve: 2.0,
+            stick_invert_y: false,
         }
     }
 }
 
 impl MovementTuning {
+    /// Copies the Ahoy fields. Stick look values are read directly by `player::look`.
     pub fn apply_to(&self, c: &mut CharacterController) {
         c.speed = self.speed;
         c.acceleration_hz = self.acceleration_hz;
@@ -95,6 +111,7 @@ fn tuning_window(
     mut contexts: EguiContexts,
     mut tuning: ResMut<MovementTuning>,
     player: Single<(&MovementState, &StateTimer, &LinearVelocity), With<Player>>,
+    gamepads: Query<(Entity, Option<&Name>, &Gamepad)>,
 ) -> Result {
     let (state, timer, velocity) = *player;
     let horizontal_speed = velocity.with_y(0.0).length();
@@ -105,7 +122,7 @@ fn tuning_window(
     egui::Window::new("Movement tuning")
         .default_pos([10.0, 10.0])
         .show(contexts.ctx_mut()?, |ui| {
-            ui.label("Tab / Esc: free the cursor. Click the world: play.");
+            ui.label("Start / Tab / Esc: toggle play. Click the world: play.");
             ui.separator();
             ui.monospace(format!("state:   {state:?} ({:.1}s)", timer.time_in_state));
             ui.monospace(format!("h speed: {horizontal_speed:6.2} m/s"));
@@ -113,11 +130,6 @@ fn tuning_window(
             ui.separator();
 
             egui::Grid::new("tuning").num_columns(2).show(ui, |ui| {
-                let row = |ui: &mut egui::Ui, label: &str, value: &mut f32, range| {
-                    ui.label(label);
-                    ui.add(egui::Slider::new(value, range));
-                    ui.end_row();
-                };
                 row(ui, "speed", &mut edited.speed, 1.0..=40.0);
                 row(ui, "accel (hz)", &mut edited.acceleration_hz, 0.1..=30.0);
                 row(ui, "friction (hz)", &mut edited.friction_hz, 0.0..=30.0);
@@ -141,6 +153,38 @@ fn tuning_window(
             });
 
             ui.separator();
+            ui.label("Gamepad look");
+            // Raw stick values from Bevy, before any of our shaping. Pushing a stick up
+            // should read y = +1. Useful for checking a controller's mapping.
+            for (entity, name, pad) in &gamepads {
+                let (l, r) = (pad.left_stick(), pad.right_stick());
+                ui.monospace(name.map_or_else(|| format!("{entity}"), |n| n.to_string()));
+                ui.monospace(format!(
+                    "  L {:+.2} {:+.2}   R {:+.2} {:+.2}",
+                    l.x, l.y, r.x, r.y
+                ));
+            }
+            egui::Grid::new("stick").num_columns(2).show(ui, |ui| {
+                row(
+                    ui,
+                    "yaw speed (deg/s)",
+                    &mut edited.stick_yaw_speed,
+                    30.0..=720.0,
+                );
+                row(
+                    ui,
+                    "pitch speed (deg/s)",
+                    &mut edited.stick_pitch_speed,
+                    30.0..=720.0,
+                );
+                row(ui, "dead zone", &mut edited.stick_dead_zone, 0.0..=0.5);
+                row(ui, "response curve", &mut edited.stick_curve, 1.0..=4.0);
+                ui.label("invert Y");
+                ui.checkbox(&mut edited.stick_invert_y, "");
+                ui.end_row();
+            });
+
+            ui.separator();
             if ui.button("Reset to Ahoy defaults").clicked() {
                 edited = MovementTuning::default();
             }
@@ -150,4 +194,10 @@ fn tuning_window(
         *tuning = edited;
     }
     Ok(())
+}
+
+fn row(ui: &mut egui::Ui, label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>) {
+    ui.label(label);
+    ui.add(egui::Slider::new(value, range));
+    ui.end_row();
 }
