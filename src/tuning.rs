@@ -15,6 +15,7 @@ use bevy_ahoy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::player::{MovementState, Player, StateTimer, look::TurnRamp};
+use crate::sound::SoundSettings;
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<MovementTuning>()
@@ -204,6 +205,7 @@ fn sync_to_controllers(
 fn tuning_window(
     mut contexts: EguiContexts,
     mut tuning: ResMut<MovementTuning>,
+    mut sound: ResMut<SoundSettings>,
     player: Single<(&MovementState, &StateTimer, &LinearVelocity, &TurnRamp), With<Player>>,
     gamepads: Query<(Entity, Option<&Name>, &Gamepad)>,
 ) -> Result {
@@ -212,6 +214,7 @@ fn tuning_window(
 
     // Edit a copy and write back only on change, so `resource_changed` fires only on real edits.
     let mut edited = tuning.clone();
+    let mut edited_sound = sound.clone();
 
     egui::Window::new("Movement tuning")
         .default_pos([10.0, 10.0])
@@ -360,13 +363,28 @@ fn tuning_window(
             });
 
             ui.separator();
+            ui.label("Sound volume");
+            egui::Grid::new("sound").num_columns(2).show(ui, |ui| {
+                row(ui, "master", &mut edited_sound.master, 0.0..=1.5);
+                row(ui, "footsteps", &mut edited_sound.footsteps, 0.0..=2.0);
+                row(ui, "jump", &mut edited_sound.jump, 0.0..=2.0);
+                row(ui, "landing", &mut edited_sound.landing, 0.0..=2.0);
+                row(ui, "slide", &mut edited_sound.slide, 0.0..=2.0);
+                row(ui, "wind", &mut edited_sound.wind, 0.0..=2.0);
+            });
+
+            ui.separator();
             if ui.button("Reset to defaults").clicked() {
                 edited = MovementTuning::default();
+                edited_sound = SoundSettings::default();
             }
         });
 
     if edited != *tuning {
         *tuning = edited;
+    }
+    if edited_sound != *sound {
+        *sound = edited_sound;
     }
     Ok(())
 }

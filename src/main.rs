@@ -3,6 +3,7 @@
 //! Module map:
 //! - `level`:  greybox test level built from primitive meshes + Avian colliders.
 //! - `player`: player spawn, input bindings, cursor handling, and the movement state machine.
+//! - `sound`:  placeholder movement sounds (footsteps, jump, landing, slide, wind), CC0 clips.
 //! - `tuning`: one `MovementTuning` resource, edited live through an egui window.
 
 use avian3d::prelude::*;
@@ -13,6 +14,7 @@ use bevy_enhanced_input::prelude::*;
 
 mod level;
 mod player;
+mod sound;
 mod tuning;
 
 fn main() -> AppExit {
@@ -35,6 +37,6 @@ fn main() -> AppExit {
             // egui: immediate-mode debug UI. Used for the live movement tuning window.
             EguiPlugin::default(),
         ))
-        .add_plugins((level::plugin, player::plugin, tuning::plugin))
+        .add_plugins((level::plugin, player::plugin, sound::plugin, tuning::plugin))
         .run()
 }
