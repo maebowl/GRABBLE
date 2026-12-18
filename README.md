@@ -6,14 +6,24 @@ First-person movement sandbox: Bevy 0.19, Avian 0.7, bevy_ahoy 0.2, bevy_enhance
 cargo run
 ```
 
-Click the window to take control. **WASD** move, **Space** jump, **Ctrl / C** crouch, mouse look.
-**Tab / Esc** frees the cursor so you can drag the sliders in the *Movement tuning* window.
+Controller first. Press **Start** (or click the window) to take control.
+
+| | Gamepad | Keyboard / mouse |
+|---|---|---|
+| Move | Left stick | WASD |
+| Look | Right stick | Mouse |
+| Jump | A / Cross | Space |
+| Crouch | B / Circle, R3 | Ctrl, C |
+| Toggle tuning UI | Start | Tab, Esc |
+
+The tuning window itself needs a mouse (egui has no gamepad navigation). It's a dev tool.
 
 ## Where things go
 
 - `src/level.rs`: greybox test level (floor, 20 degree ramp, 1 m and 2.2 m ledges, 60 m wall, 20 m pillars).
 - `src/tuning.rs`: `MovementTuning`, the single resource for every movement number, plus the egui window.
 - `src/player/mod.rs`: player spawn, input bindings, cursor / UI mode.
+- `src/player/look.rs`: right-stick look (deg/s, radial dead zone, response curve).
 - `src/player/state.rs`: `MovementState` state machine and the `PlayerSystems::{PreMove, PostMove}` sets.
   Read the module docs before adding slide / wallrun / mantle / grapple.
 
