@@ -103,6 +103,9 @@ mod tests {
         jump: bool,
         /// Hold the slide button (ZR) instead of crouch.
         slide_button: bool,
+        /// Tap the slide button instead: pressed for 4 frames, starting this many frames after
+        /// touching down.
+        slide_tap: Option<i32>,
         /// Instead of holding jump, press it once per hop: `k >= 0` on the k-th frame after
         /// touching down, `k < 0` that many frames before touching down (inside the buffer).
         press_at: Option<i32>,
@@ -236,7 +239,10 @@ mod tests {
             }
             *count += 1;
             input.crouched = script.crouch;
-            slide.button_held = script.slide_button;
+            slide.button_held = script.slide_button
+                || script
+                    .slide_tap
+                    .is_some_and(|at| grounded && *count >= at && *count < at + 4);
             if script.push_forward {
                 input.last_movement = Some(Vec2::Y);
             }
@@ -249,6 +255,7 @@ mod tests {
         crouch: false,
         jump: true,
         slide_button: false,
+        slide_tap: None,
         press_at: None,
     };
     const COASTING: Script = Script {
@@ -257,6 +264,7 @@ mod tests {
         crouch: false,
         jump: true,
         slide_button: false,
+        slide_tap: None,
         press_at: None,
     };
     /// Crouch + jump held: chained slide-hops.
@@ -387,5 +395,31 @@ mod tests {
                 "tap at {frames:+} frames: {speed}"
             );
         }
+    }
+
+    /// Tapping slide on each landing must not beat holding it (it used to farm the slide boost).
+    #[test]
+    fn tapping_slide_each_hop_is_no_faster_than_holding() {
+        let tuning = MovementTuning::default();
+        let held = simulate(
+            tuning.landing_ticks,
+            Script {
+                slide_button: true,
+                press_at: Some(1),
+                ..COASTING
+            },
+        );
+        let tapped = simulate(
+            tuning.landing_ticks,
+            Script {
+                // Tap slide 3 frames after landing, jump 2 frames after: this used to reach
+                // 21.9 m/s vs 19.8 held, by re-triggering the slide boost every 2 s.
+                slide_tap: Some(3),
+                press_at: Some(2),
+                ..COASTING
+            },
+        );
+        println!("slide held {held:.2} m/s, slide tapped each hop {tapped:.2} m/s");
+        assert!(tapped <= held + 0.5, "tapped {tapped} vs held {held}");
     }
 }
