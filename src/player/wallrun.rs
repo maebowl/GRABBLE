@@ -31,7 +31,9 @@
 //!
 //! # Surfaces
 //!
-//! Every wall is wallrunnable unless its collider has [`NoWallrun`]. "Wall" means a surface too
+//! Every wall is wallrunnable unless its collider has [`NoWallrun`]
+//! (`crate::map`; a Blender map tags it with a name prefix or custom property, see
+//! `docs/map-authoring.md`). "Wall" means a surface too
 //! steep to walk on and leaning no more than ~17 degrees from vertical.
 //!
 //! # Where it runs
@@ -46,11 +48,10 @@ use bevy::{prelude::*, transform::TransformSystems};
 use bevy_ahoy::{CharacterLook, input::AccumulatedInput, prelude::*};
 
 use super::{MovementState, Player, PlayerSystems, StateTimer, slide::SlideState};
-use crate::tuning::MovementTuning;
+use crate::{map::NoWallrun, tuning::MovementTuning};
 
 pub(super) fn plugin(app: &mut App) {
-    app.register_type::<NoWallrun>()
-        .add_observer(add_wallrun_state)
+    app.add_observer(add_wallrun_state)
         .add_systems(
             FixedPostUpdate,
             (
@@ -60,11 +61,6 @@ pub(super) fn plugin(app: &mut App) {
         )
         .add_systems(PostUpdate, tilt_camera.before(TransformSystems::Propagate));
 }
-
-/// Opt-out marker: put it on a collider entity and you can't wallrun on it.
-#[derive(Component, Reflect, Default, Debug, Clone, Copy)]
-#[reflect(Component)]
-pub struct NoWallrun;
 
 /// Per-player wallrun bookkeeping. Added to the player automatically.
 #[derive(Component, Debug, Default)]
