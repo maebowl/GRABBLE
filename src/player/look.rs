@@ -62,10 +62,16 @@ fn apply_stick_move(
     let Ok((mut range, mut input)) = players.get_mut(stick.context) else {
         return;
     };
-    let calibrated = calibrate(stick.value, &mut range.0);
-    if calibrated.length() > tuning.move_dead_zone {
-        input.last_movement = Some(calibrated);
+    // Dead zone on the raw value, before calibration. Calibration can scale a direction up to
+    // 2x, so applying the dead zone afterwards turned resting drift into walking.
+    let dead_zone = tuning.move_dead_zone;
+    let calibrated = calibrate(stick.value, dead_zone, &mut range.0);
+    let magnitude = calibrated.length();
+    if magnitude <= dead_zone {
+        return;
     }
+    let t = ((magnitude - dead_zone) / (1.0 - dead_zone).max(f32::EPSILON)).min(1.0);
+    input.last_movement = Some(calibrated / magnitude * t);
 }
 
 /// How long the right stick has been held at full tilt, and the stick's learned range.
@@ -104,7 +110,7 @@ fn apply_stick_look(
         return;
     };
 
-    let calibrated = calibrate(look.value, &mut ramp.range);
+    let calibrated = calibrate(look.value, tuning.stick_dead_zone, &mut ramp.range);
 
     let (shaped, at_edge) = shape_stick(
         calibrated,
@@ -150,7 +156,12 @@ fn reset_turn_ramp(look: On<Complete<StickLook>>, mut ramps: Query<&mut TurnRamp
 }
 
 /// Learn and apply per-direction range: [+X, -X, +Y, -Y].
-fn calibrate(raw: Vec2, range: &mut [f32; 4]) -> Vec2 {
+/// Returns zero while the raw stick is inside `dead_zone`, and only learns range outside it,
+/// so resting drift is never amplified.
+fn calibrate(raw: Vec2, dead_zone: f32, range: &mut [f32; 4]) -> Vec2 {
+    if raw.length() <= dead_zone {
+        return Vec2::ZERO;
+    }
     let mut axis = |value: f32, pos: usize, neg: usize| {
         let slot = if value >= 0.0 { pos } else { neg };
         range[slot] = range[slot].max(value.abs().min(1.0));
@@ -180,14 +191,27 @@ mod tests {
     fn uneven_stick_is_calibrated_per_direction() {
         let mut range = [MIN_STICK_RANGE; 4];
         // A pad that reaches 0.6 to the right but 0.8 to the left.
-        calibrate(Vec2::new(0.6, 0.0), &mut range);
-        calibrate(Vec2::new(-0.8, 0.0), &mut range);
-        assert_eq!(calibrate(Vec2::new(0.6, 0.0), &mut range), Vec2::X);
-        assert_eq!(calibrate(Vec2::new(-0.8, 0.0), &mut range), Vec2::NEG_X);
+        calibrate(Vec2::new(0.6, 0.0), 0.15, &mut range);
+        calibrate(Vec2::new(-0.8, 0.0), 0.15, &mut range);
+        assert_eq!(calibrate(Vec2::new(0.6, 0.0), 0.15, &mut range), Vec2::X);
         assert_eq!(
-            calibrate(Vec2::new(0.3, 0.0), &mut range),
+            calibrate(Vec2::new(-0.8, 0.0), 0.15, &mut range),
+            Vec2::NEG_X
+        );
+        assert_eq!(
+            calibrate(Vec2::new(0.3, 0.0), 0.15, &mut range),
             Vec2::new(0.5, 0.0)
         );
+    }
+
+    #[test]
+    fn resting_drift_is_not_amplified() {
+        let mut range = [MIN_STICK_RANGE; 4];
+        // Resting drift a little inside the dead zone. Scaled by the 0.5 starting range it
+        // would have read as 0.26 and walked the player backwards and to the right.
+        let drift = Vec2::new(0.08, -0.1);
+        assert_eq!(calibrate(drift, 0.15, &mut range), Vec2::ZERO);
+        assert_eq!(range, [MIN_STICK_RANGE; 4], "drift must not teach range");
     }
 
     #[test]
