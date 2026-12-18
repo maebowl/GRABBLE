@@ -12,6 +12,8 @@ avian3d = "0.7"
 bevy_ahoy = { version = "0.2", default-features = false }
 bevy_enhanced_input = "0.26"
 bevy_egui = "0.40"
+serde = { version = "1.0.230", features = ["derive"] }
+ron = "0.12.3"
 
 # Bevy is very slow in pure debug builds. Optimize dependencies fully and our own code a little,
 # so debug builds stay playable while still compiling our crate quickly.

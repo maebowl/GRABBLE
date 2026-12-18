@@ -4,6 +4,12 @@
 //! mouse deltas, but a held stick fires every frame, so turn speed would depend on frame rate.
 //! This handles the right stick separately, in degrees per second:
 //!
+//! 0. Per-direction range calibration. Switch controllers store calibration (center plus a
+//!    separate range for each of +X, -X, +Y, -Y) in the controller, and SDL's Switch driver
+//!    applies it, but Bevy's input backend (gilrs, over plain HID on macOS) doesn't, so
+//!    mabel's Switch Pro reads ~0.6 one way and ~0.8 the other. We learn the furthest each of
+//!    the four directions has gone and scale each one separately, so full tilt reads 1.0 in
+//!    every direction.
 //! 1. Radial dead zone (inner) and outer threshold: the stick reads 0 until it leaves the dead
 //!    zone and full tilt a little before the physical edge.
 //! 2. Response curve: `t^curve`, for fine aim near the center.
@@ -15,13 +21,14 @@
 use std::f32::consts::FRAC_PI_2;
 
 use bevy::prelude::*;
-use bevy_ahoy::prelude::*;
+use bevy_ahoy::{input::AccumulatedInput, prelude::*};
 use bevy_enhanced_input::prelude::*;
 
 use crate::tuning::MovementTuning;
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_observer(apply_stick_look)
+    app.add_observer(apply_stick_move)
+        .add_observer(apply_stick_look)
         .add_observer(reset_turn_ramp);
 }
 
@@ -30,11 +37,64 @@ pub(super) fn plugin(app: &mut App) {
 #[action_output(Vec2)]
 pub struct StickLook;
 
-/// How long the right stick has been held at full tilt. Lives on the player.
-#[derive(Component, Default, Debug)]
+/// Raw left stick, -1..1 per axis. Calibrated in [`apply_stick_move`], then handed to Ahoy.
+#[derive(Debug, InputAction)]
+#[action_output(Vec2)]
+pub struct StickMove;
+
+/// Learned per-direction range of the left stick: [+X, -X, +Y, -Y]. Lives on the player.
+#[derive(Component, Debug)]
+pub struct MoveStickRange(pub [f32; 4]);
+
+impl Default for MoveStickRange {
+    fn default() -> Self {
+        Self([MIN_STICK_RANGE; 4])
+    }
+}
+
+/// Left stick -> Ahoy movement. Ahoy only uses the stick's direction (it always moves at full
+/// `speed`), so an uneven stick bends diagonals; calibrating each direction straightens them.
+fn apply_stick_move(
+    stick: On<Fire<StickMove>>,
+    tuning: Res<MovementTuning>,
+    mut players: Query<(&mut MoveStickRange, &mut AccumulatedInput)>,
+) {
+    let Ok((mut range, mut input)) = players.get_mut(stick.context) else {
+        return;
+    };
+    // Dead zone on the raw value, before calibration. Calibration can scale a direction up to
+    // 2x, so applying the dead zone afterwards turned resting drift into walking.
+    let dead_zone = tuning.move_dead_zone;
+    let calibrated = calibrate(stick.value, dead_zone, &mut range.0);
+    let magnitude = calibrated.length();
+    if magnitude <= dead_zone {
+        return;
+    }
+    let t = ((magnitude - dead_zone) / (1.0 - dead_zone).max(f32::EPSILON)).min(1.0);
+    input.last_movement = Some(calibrated / magnitude * t);
+}
+
+/// How long the right stick has been held at full tilt, and the stick's learned range.
+/// Lives on the player.
+#[derive(Component, Debug)]
 pub struct TurnRamp {
     at_edge_secs: f32,
+    /// Furthest the stick has gone in +X, -X, +Y, -Y. Starts low so a short-range pad reaches
+    /// full tilt right away; each grows the first time the stick goes further that way.
+    pub range: [f32; 4],
 }
+
+impl Default for TurnRamp {
+    fn default() -> Self {
+        Self {
+            at_edge_secs: 0.0,
+            range: [MIN_STICK_RANGE; 4],
+        }
+    }
+}
+
+/// Lowest range we'll calibrate to, so a gentle first push isn't treated as full tilt forever.
+const MIN_STICK_RANGE: f32 = 0.5;
 
 fn apply_stick_look(
     look: On<Fire<StickLook>>,
@@ -50,8 +110,10 @@ fn apply_stick_look(
         return;
     };
 
+    let calibrated = calibrate(look.value, tuning.stick_dead_zone, &mut ramp.range);
+
     let (shaped, at_edge) = shape_stick(
-        look.value,
+        calibrated,
         tuning.stick_dead_zone,
         tuning.stick_outer_threshold,
         tuning.stick_curve,
@@ -93,6 +155,21 @@ fn reset_turn_ramp(look: On<Complete<StickLook>>, mut ramps: Query<&mut TurnRamp
     }
 }
 
+/// Learn and apply per-direction range: [+X, -X, +Y, -Y].
+/// Returns zero while the raw stick is inside `dead_zone`, and only learns range outside it,
+/// so resting drift is never amplified.
+fn calibrate(raw: Vec2, dead_zone: f32, range: &mut [f32; 4]) -> Vec2 {
+    if raw.length() <= dead_zone {
+        return Vec2::ZERO;
+    }
+    let mut axis = |value: f32, pos: usize, neg: usize| {
+        let slot = if value >= 0.0 { pos } else { neg };
+        range[slot] = range[slot].max(value.abs().min(1.0));
+        (value / range[slot]).clamp(-1.0, 1.0)
+    };
+    Vec2::new(axis(raw.x, 0, 1), axis(raw.y, 2, 3))
+}
+
 /// Radial dead zone and outer threshold, rescaled to 0..1, then a power curve.
 /// Also returns whether the stick is at full tilt.
 fn shape_stick(raw: Vec2, dead_zone: f32, outer_threshold: f32, curve: f32) -> (Vec2, bool) {
@@ -107,8 +184,35 @@ fn shape_stick(raw: Vec2, dead_zone: f32, outer_threshold: f32, curve: f32) -> (
 
 #[cfg(test)]
 mod tests {
-    use super::shape_stick;
+    use super::{MIN_STICK_RANGE, calibrate, shape_stick};
     use bevy::math::Vec2;
+
+    #[test]
+    fn uneven_stick_is_calibrated_per_direction() {
+        let mut range = [MIN_STICK_RANGE; 4];
+        // A pad that reaches 0.6 to the right but 0.8 to the left.
+        calibrate(Vec2::new(0.6, 0.0), 0.15, &mut range);
+        calibrate(Vec2::new(-0.8, 0.0), 0.15, &mut range);
+        assert_eq!(calibrate(Vec2::new(0.6, 0.0), 0.15, &mut range), Vec2::X);
+        assert_eq!(
+            calibrate(Vec2::new(-0.8, 0.0), 0.15, &mut range),
+            Vec2::NEG_X
+        );
+        assert_eq!(
+            calibrate(Vec2::new(0.3, 0.0), 0.15, &mut range),
+            Vec2::new(0.5, 0.0)
+        );
+    }
+
+    #[test]
+    fn resting_drift_is_not_amplified() {
+        let mut range = [MIN_STICK_RANGE; 4];
+        // Resting drift a little inside the dead zone. Scaled by the 0.5 starting range it
+        // would have read as 0.26 and walked the player backwards and to the right.
+        let drift = Vec2::new(0.08, -0.1);
+        assert_eq!(calibrate(drift, 0.15, &mut range), Vec2::ZERO);
+        assert_eq!(range, [MIN_STICK_RANGE; 4], "drift must not teach range");
+    }
 
     #[test]
     fn stick_shaping() {
