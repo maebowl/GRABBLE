@@ -37,7 +37,10 @@ fn apply_stick_look(
     };
 
     let shaped = shape_stick(look.value, tuning.stick_dead_zone, tuning.stick_curve);
-    let step = shaped * time.delta_secs();
+    let mut step = shaped * time.delta_secs();
+    if tuning.stick_invert_y {
+        step.y = -step.y;
+    }
 
     let (mut yaw, mut pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
     yaw -= (step.x * tuning.stick_yaw_speed).to_radians();

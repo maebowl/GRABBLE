@@ -54,6 +54,8 @@ pub struct MovementTuning {
     pub stick_dead_zone: f32,
     /// Right stick response curve exponent. 1 = linear, higher = finer aim near center.
     pub stick_curve: f32,
+    /// Flip right stick vertical look.
+    pub stick_invert_y: bool,
 }
 
 impl Default for MovementTuning {
@@ -75,6 +77,7 @@ impl Default for MovementTuning {
             stick_pitch_speed: 170.0,
             stick_dead_zone: 0.12,
             stick_curve: 2.0,
+            stick_invert_y: false,
         }
     }
 }
@@ -165,6 +168,9 @@ fn tuning_window(
                 );
                 row(ui, "dead zone", &mut edited.stick_dead_zone, 0.0..=0.5);
                 row(ui, "response curve", &mut edited.stick_curve, 1.0..=4.0);
+                ui.label("invert Y");
+                ui.checkbox(&mut edited.stick_invert_y, "");
+                ui.end_row();
             });
 
             ui.separator();
