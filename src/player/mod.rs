@@ -8,7 +8,7 @@ use bevy::{
 use bevy_ahoy::prelude::*;
 use bevy_enhanced_input::prelude::*;
 
-use crate::tuning::MovementTuning;
+use crate::tuning::{MovementTuning, UNIT};
 
 pub mod air;
 pub mod jump;
@@ -42,9 +42,20 @@ pub struct PlayerInput;
 
 const SPAWN_POINT: Vec3 = vec3(0.0, 2.0, 0.0);
 
+// Player body, from Titanfall 2's pilot (`pilot_mp.set`, 1 unit = 1 inch): standing hull
+// 32 x 32 x 72 units, crouched/sliding hull 47 units tall. Eye heights are in `MovementTuning`.
+/// Collider radius (16 u).
+pub const PLAYER_RADIUS: f32 = 16.0 * UNIT;
+/// Standing collider height (72 u = 1.83 m).
+pub const PLAYER_HEIGHT: f32 = 72.0 * UNIT;
+/// Crouched and sliding collider height (47 u = 1.19 m). Ahoy builds the crouch collider once
+/// at spawn, so this isn't a live slider.
+pub const CROUCH_HEIGHT: f32 = 47.0 * UNIT;
+
 fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
     let mut controller = CharacterController::default();
     tuning.apply_to(&mut controller);
+    controller.crouch_height = CROUCH_HEIGHT;
 
     let player = commands
         .spawn((
@@ -56,8 +67,8 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
             look::TurnRamp::default(),
             look::MoveStickRange::default(),
             controller,
-            // Ahoy's docs: the KCC behaves best with a cylinder. 0.4 m radius, 1.8 m tall.
-            Collider::cylinder(0.4, 1.8),
+            // Ahoy's docs: the KCC behaves best with a cylinder.
+            Collider::cylinder(PLAYER_RADIUS, PLAYER_HEIGHT),
             Transform::from_translation(SPAWN_POINT),
             PlayerInput,
             // Start in play mode, so a controller works right away with no click needed.
