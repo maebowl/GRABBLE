@@ -14,7 +14,7 @@ use bevy::prelude::*;
 use bevy_ahoy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
-use crate::player::{MovementState, Player, StateTimer};
+use crate::player::{MovementState, Player, StateTimer, look::TurnRamp};
 
 pub(super) fn plugin(app: &mut App) {
     app.init_resource::<MovementTuning>()
@@ -199,10 +199,10 @@ fn sync_to_controllers(
 fn tuning_window(
     mut contexts: EguiContexts,
     mut tuning: ResMut<MovementTuning>,
-    player: Single<(&MovementState, &StateTimer, &LinearVelocity), With<Player>>,
+    player: Single<(&MovementState, &StateTimer, &LinearVelocity, &TurnRamp), With<Player>>,
     gamepads: Query<(Entity, Option<&Name>, &Gamepad)>,
 ) -> Result {
-    let (state, timer, velocity) = *player;
+    let (state, timer, velocity, turn_ramp) = *player;
     let horizontal_speed = velocity.with_y(0.0).length();
 
     // Edit a copy and write back only on change, so `resource_changed` fires only on real edits.
@@ -294,6 +294,10 @@ fn tuning_window(
                     l.x, l.y, r.x, r.y
                 ));
             }
+            ui.monospace(format!(
+                "  right stick range learned: {:.2} (scaled to 1.0)",
+                turn_ramp.max_seen
+            ));
             egui::Grid::new("stick").num_columns(2).show(ui, |ui| {
                 row(
                     ui,

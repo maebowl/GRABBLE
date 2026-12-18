@@ -1,6 +1,6 @@
 //! Momentum slide.
 //!
-//! Hold crouch while grounded and moving faster than `slide_start_speed` to slide. While
+//! Hold the slide button (or crouch, on keyboard) while grounded and moving faster than `slide_start_speed` to slide. While
 //! sliding, ground friction and steering drop to the slide values and slopes pull you downhill,
 //! so a slide keeps (or gains) speed. The slide ends when you let go of crouch, slow below
 //! `slide_end_speed`, or leave the ground.
@@ -16,22 +16,42 @@
 use avian3d::prelude::*;
 use bevy::prelude::*;
 use bevy_ahoy::{input::AccumulatedInput, prelude::*};
+use bevy_enhanced_input::prelude::{Complete, Fire, InputAction};
 
 use super::{MovementState, Player, PlayerSystems, StateTimer, jump::gate_jump_after_landing};
 use crate::tuning::MovementTuning;
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_systems(
-        FixedPostUpdate,
-        (
-            (enter_or_exit_slide, apply_slide_physics)
-                .chain()
-                .in_set(PlayerSystems::PreMove)
-                // So a slide-hop landing is already in Slide when the landing gate checks.
-                .before(gate_jump_after_landing),
-            leave_slide_when_airborne.in_set(PlayerSystems::PostMove),
-        ),
-    );
+    app.add_observer(press_slide)
+        .add_observer(release_slide)
+        .add_systems(
+            FixedPostUpdate,
+            (
+                (enter_or_exit_slide, apply_slide_physics)
+                    .chain()
+                    .in_set(PlayerSystems::PreMove)
+                    // So a slide-hop landing is already in Slide when the landing gate checks.
+                    .before(gate_jump_after_landing),
+                leave_slide_when_airborne.in_set(PlayerSystems::PostMove),
+            ),
+        );
+}
+
+/// Dedicated slide input. Unlike crouch, it does nothing unless you're fast enough to slide.
+#[derive(Debug, InputAction)]
+#[action_output(bool)]
+pub struct SlideButton;
+
+fn press_slide(event: On<Fire<SlideButton>>, mut slides: Query<&mut SlideState>) {
+    if let Ok(mut slide) = slides.get_mut(event.context) {
+        slide.button_held = true;
+    }
+}
+
+fn release_slide(event: On<Complete<SlideButton>>, mut slides: Query<&mut SlideState>) {
+    if let Ok(mut slide) = slides.get_mut(event.context) {
+        slide.button_held = false;
+    }
 }
 
 /// Per-player slide bookkeeping.
@@ -41,6 +61,8 @@ pub struct SlideState {
     grounded_ticks: u32,
     /// Seconds since the last slide boost.
     since_boost: f32,
+    /// Slide button currently held.
+    pub button_held: bool,
 }
 
 impl Default for SlideState {
@@ -48,6 +70,7 @@ impl Default for SlideState {
         Self {
             grounded_ticks: 0,
             since_boost: f32::INFINITY,
+            button_held: false,
         }
     }
 }
@@ -61,13 +84,13 @@ fn enter_or_exit_slide(
             &mut StateTimer,
             &mut SlideState,
             &mut LinearVelocity,
-            &AccumulatedInput,
+            &mut AccumulatedInput,
             &CharacterControllerState,
         ),
         With<Player>,
     >,
 ) {
-    for (mut state, mut timer, mut slide, mut velocity, input, kcc) in &mut players {
+    for (mut state, mut timer, mut slide, mut velocity, mut input, kcc) in &mut players {
         let grounded = kcc.grounded.is_some();
         slide.grounded_ticks = if grounded {
             slide.grounded_ticks.saturating_add(1)
@@ -78,7 +101,7 @@ fn enter_or_exit_slide(
 
         let horizontal = velocity.with_y(0.0);
         let speed = horizontal.length();
-        let crouching = input.crouched;
+        let crouching = input.crouched || slide.button_held;
 
         match *state {
             MovementState::Slide => {
@@ -100,6 +123,11 @@ fn enter_or_exit_slide(
                 timer.transition(&mut state, MovementState::Slide);
             }
             _ => {}
+        }
+
+        // Sliding always uses the crouched (shorter) collider, even from the slide button.
+        if *state == MovementState::Slide {
+            input.crouched = true;
         }
     }
 }

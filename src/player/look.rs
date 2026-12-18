@@ -4,6 +4,8 @@
 //! mouse deltas, but a held stick fires every frame, so turn speed would depend on frame rate.
 //! This handles the right stick separately, in degrees per second:
 //!
+//! 0. Range calibration: some pads (mabel's Switch Pro on macOS) never report more than ~0.7 at
+//!    full tilt. We track the largest magnitude seen and scale by it, so full tilt reads 1.0.
 //! 1. Radial dead zone (inner) and outer threshold: the stick reads 0 until it leaves the dead
 //!    zone and full tilt a little before the physical edge.
 //! 2. Response curve: `t^curve`, for fine aim near the center.
@@ -30,11 +32,27 @@ pub(super) fn plugin(app: &mut App) {
 #[action_output(Vec2)]
 pub struct StickLook;
 
-/// How long the right stick has been held at full tilt. Lives on the player.
-#[derive(Component, Default, Debug)]
+/// How long the right stick has been held at full tilt, and the stick's learned range.
+/// Lives on the player.
+#[derive(Component, Debug)]
 pub struct TurnRamp {
     at_edge_secs: f32,
+    /// Largest raw stick magnitude seen so far. Starts low so a short-range pad reaches full
+    /// tilt right away; grows the first time a pad goes further.
+    pub max_seen: f32,
 }
+
+impl Default for TurnRamp {
+    fn default() -> Self {
+        Self {
+            at_edge_secs: 0.0,
+            max_seen: MIN_STICK_RANGE,
+        }
+    }
+}
+
+/// Lowest range we'll calibrate to, so a gentle first push isn't treated as full tilt forever.
+const MIN_STICK_RANGE: f32 = 0.5;
 
 fn apply_stick_look(
     look: On<Fire<StickLook>>,
@@ -50,8 +68,13 @@ fn apply_stick_look(
         return;
     };
 
+    // Calibrate: scale by the biggest magnitude this stick has reported.
+    let raw_len = look.value.length();
+    ramp.max_seen = ramp.max_seen.max(raw_len.min(1.0));
+    let calibrated = look.value / ramp.max_seen;
+
     let (shaped, at_edge) = shape_stick(
-        look.value,
+        calibrated,
         tuning.stick_dead_zone,
         tuning.stick_outer_threshold,
         tuning.stick_curve,

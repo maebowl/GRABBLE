@@ -71,15 +71,16 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
                     bindings![KeyCode::Space, GamepadButton::South],
                 ),
                 (
-                    // Ahoy's crouch. Your slide will most likely start from this input.
-                    // B and clicking the right stick, like most console shooters.
+                    // Plain crouch: click the right stick. On keyboard, crouch also slides.
                     Action::<Crouch>::new(),
-                    bindings![
-                        KeyCode::ControlLeft,
-                        KeyCode::KeyC,
-                        GamepadButton::East,
-                        GamepadButton::RightThumb,
-                    ],
+                    bindings![KeyCode::ControlLeft, KeyCode::KeyC, GamepadButton::RightThumb],
+                ),
+                (
+                    // Dedicated slide: the right face button (A on a Switch Pro, B on Xbox,
+                    // Circle on PlayStation; Bevy calls it East). Only slides, never a plain
+                    // crouch.
+                    Action::<slide::SlideButton>::new(),
+                    bindings![GamepadButton::East],
                 ),
                 (
                     // Mouse only. Ahoy adds this value to the camera as degrees per event,
