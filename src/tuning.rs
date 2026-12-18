@@ -240,166 +240,179 @@ fn tuning_window(
             ui.monospace(format!("state:   {state:?} ({:.1}s)", timer.time_in_state));
             ui.monospace(format!("h speed: {horizontal_speed:6.2} m/s"));
             ui.monospace(format!("v speed: {:6.2} m/s", velocity.y));
-            ui.separator();
-
-            egui::Grid::new("tuning").num_columns(2).show(ui, |ui| {
-                row(ui, "speed", &mut edited.speed, 1.0..=40.0);
-                row(ui, "accel (hz)", &mut edited.acceleration_hz, 0.1..=30.0);
-                row(ui, "friction (hz)", &mut edited.friction_hz, 0.0..=30.0);
-                row(ui, "stop speed", &mut edited.stop_speed, 0.0..=10.0);
-                row(
-                    ui,
-                    "air accel (hz)",
-                    &mut edited.air_acceleration_hz,
-                    0.0..=100.0,
-                );
-                row(
-                    ui,
-                    "air control (m/s)",
-                    &mut edited.max_air_wish_speed,
-                    0.0..=10.0,
-                );
-                row(ui, "max speed", &mut edited.max_speed, 5.0..=200.0);
-                row(ui, "gravity", &mut edited.gravity, 0.0..=80.0);
-                row(ui, "jump height", &mut edited.jump_height, 0.0..=6.0);
-                row(
-                    ui,
-                    "crouch speed x",
-                    &mut edited.crouch_speed_scale,
-                    0.05..=1.0,
-                );
-                row(ui, "step size", &mut edited.step_size, 0.0..=1.0);
-                row(ui, "jump buffer (s)", &mut edited.jump_buffer, 0.0..=0.4);
-                row(ui, "coyote time (s)", &mut edited.coyote_time, 0.0..=0.4);
-                ui.label("landing ticks");
-                ui.add(egui::Slider::new(&mut edited.landing_ticks, 0..=16));
-                ui.end_row();
-                ui.label("slide landing ticks");
-                ui.add(egui::Slider::new(&mut edited.slide_landing_ticks, 0..=16));
-                ui.end_row();
-            });
-
-            ui.separator();
-            ui.label("Slide");
-            egui::Grid::new("slide").num_columns(2).show(ui, |ui| {
-                row(ui, "start speed", &mut edited.slide_start_speed, 0.0..=15.0);
-                row(ui, "end speed", &mut edited.slide_end_speed, 0.0..=10.0);
-                row(
-                    ui,
-                    "friction (hz)",
-                    &mut edited.slide_friction_hz,
-                    0.0..=5.0,
-                );
-                row(ui, "steer (hz)", &mut edited.slide_steer_hz, 0.0..=10.0);
-                row(
-                    ui,
-                    "slope gravity x",
-                    &mut edited.slide_slope_gravity,
-                    0.0..=3.0,
-                );
-                row(
-                    ui,
-                    "downhill friction x",
-                    &mut edited.slide_downhill_friction_scale,
-                    0.0..=1.0,
-                );
-                row(ui, "boost (m/s)", &mut edited.slide_boost, 0.0..=10.0);
-                row(
-                    ui,
-                    "boost cooldown (s)",
-                    &mut edited.slide_boost_cooldown,
-                    0.0..=5.0,
-                );
-            });
-
-            ui.separator();
-            ui.label("Gamepad look");
-            // Raw stick values from Bevy, before any of our shaping. Pushing a stick up
-            // should read y = +1. Useful for checking a controller's mapping.
-            for (entity, name, pad) in &gamepads {
-                let (l, r) = (pad.left_stick(), pad.right_stick());
-                ui.monospace(name.map_or_else(|| format!("{entity}"), |n| n.to_string()));
-                ui.monospace(format!(
-                    "  L {:+.2} {:+.2}   R {:+.2} {:+.2}",
-                    l.x, l.y, r.x, r.y
-                ));
-            }
-            let l = move_range.0;
-            ui.monospace(format!(
-                "  left stick range learned  (+x -x +y -y): {:.2} {:.2} {:.2} {:.2}",
-                l[0], l[1], l[2], l[3]
-            ));
-            ui.monospace(format!(
-                "  right stick range learned (+x -x +y -y): {:.2} {:.2} {:.2} {:.2}",
-                turn_ramp.range[0], turn_ramp.range[1], turn_ramp.range[2], turn_ramp.range[3]
-            ));
-            egui::Grid::new("stick").num_columns(2).show(ui, |ui| {
-                row(
-                    ui,
-                    "yaw speed (deg/s)",
-                    &mut edited.stick_yaw_speed,
-                    30.0..=720.0,
-                );
-                row(
-                    ui,
-                    "pitch speed (deg/s)",
-                    &mut edited.stick_pitch_speed,
-                    30.0..=720.0,
-                );
-                row(
-                    ui,
-                    "turn extra yaw",
-                    &mut edited.stick_turn_extra_yaw,
-                    0.0..=500.0,
-                );
-                row(
-                    ui,
-                    "turn extra pitch",
-                    &mut edited.stick_turn_extra_pitch,
-                    0.0..=500.0,
-                );
-                row(
-                    ui,
-                    "turn ramp time (s)",
-                    &mut edited.stick_turn_ramp_time,
-                    0.0..=1.0,
-                );
-                row(
-                    ui,
-                    "turn ramp delay (s)",
-                    &mut edited.stick_turn_ramp_delay,
-                    0.0..=1.0,
-                );
-                row(ui, "dead zone", &mut edited.stick_dead_zone, 0.0..=0.5);
-                row(ui, "move dead zone", &mut edited.move_dead_zone, 0.0..=0.5);
-                row(
-                    ui,
-                    "outer threshold",
-                    &mut edited.stick_outer_threshold,
-                    0.0..=0.3,
-                );
-                row(ui, "response curve", &mut edited.stick_curve, 1.0..=4.0);
-                ui.label("invert Y");
-                ui.checkbox(&mut edited.stick_invert_y, "");
-                ui.end_row();
-            });
-
-            ui.separator();
-            ui.label("Sound volume");
-            egui::Grid::new("sound").num_columns(2).show(ui, |ui| {
-                row(ui, "master", &mut edited_sound.master, 0.0..=1.5);
-                row(ui, "footsteps", &mut edited_sound.footsteps, 0.0..=2.0);
-                row(ui, "jump", &mut edited_sound.jump, 0.0..=2.0);
-                row(ui, "landing", &mut edited_sound.landing, 0.0..=2.0);
-                row(ui, "slide", &mut edited_sound.slide, 0.0..=2.0);
-                row(ui, "wind", &mut edited_sound.wind, 0.0..=2.0);
-            });
-
-            ui.separator();
             if ui.button("Reset to defaults").clicked() {
                 edited = MovementTuning::default();
                 edited_sound = SoundSettings::default();
             }
+            ui.separator();
+
+            // Scrolls once the window would run off screen; sections collapse.
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                egui::CollapsingHeader::new("Movement")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        egui::Grid::new("tuning").num_columns(2).show(ui, |ui| {
+                            row(ui, "speed", &mut edited.speed, 1.0..=40.0);
+                            row(ui, "accel (hz)", &mut edited.acceleration_hz, 0.1..=30.0);
+                            row(ui, "friction (hz)", &mut edited.friction_hz, 0.0..=30.0);
+                            row(ui, "stop speed", &mut edited.stop_speed, 0.0..=10.0);
+                            row(
+                                ui,
+                                "air accel (hz)",
+                                &mut edited.air_acceleration_hz,
+                                0.0..=100.0,
+                            );
+                            row(
+                                ui,
+                                "air control (m/s)",
+                                &mut edited.max_air_wish_speed,
+                                0.0..=10.0,
+                            );
+                            row(ui, "max speed", &mut edited.max_speed, 5.0..=200.0);
+                            row(ui, "gravity", &mut edited.gravity, 0.0..=80.0);
+                            row(ui, "jump height", &mut edited.jump_height, 0.0..=6.0);
+                            row(
+                                ui,
+                                "crouch speed x",
+                                &mut edited.crouch_speed_scale,
+                                0.05..=1.0,
+                            );
+                            row(ui, "step size", &mut edited.step_size, 0.0..=1.0);
+                            row(ui, "jump buffer (s)", &mut edited.jump_buffer, 0.0..=0.4);
+                            row(ui, "coyote time (s)", &mut edited.coyote_time, 0.0..=0.4);
+                            ui.label("landing ticks");
+                            ui.add(egui::Slider::new(&mut edited.landing_ticks, 0..=16));
+                            ui.end_row();
+                            ui.label("slide landing ticks");
+                            ui.add(egui::Slider::new(&mut edited.slide_landing_ticks, 0..=16));
+                            ui.end_row();
+                        });
+                    });
+                egui::CollapsingHeader::new("Slide")
+                    .default_open(true)
+                    .show(ui, |ui| {
+                        egui::Grid::new("slide").num_columns(2).show(ui, |ui| {
+                            row(ui, "start speed", &mut edited.slide_start_speed, 0.0..=15.0);
+                            row(ui, "end speed", &mut edited.slide_end_speed, 0.0..=10.0);
+                            row(
+                                ui,
+                                "friction (hz)",
+                                &mut edited.slide_friction_hz,
+                                0.0..=5.0,
+                            );
+                            row(ui, "steer (hz)", &mut edited.slide_steer_hz, 0.0..=10.0);
+                            row(
+                                ui,
+                                "slope gravity x",
+                                &mut edited.slide_slope_gravity,
+                                0.0..=3.0,
+                            );
+                            row(
+                                ui,
+                                "downhill friction x",
+                                &mut edited.slide_downhill_friction_scale,
+                                0.0..=1.0,
+                            );
+                            row(ui, "boost (m/s)", &mut edited.slide_boost, 0.0..=10.0);
+                            row(
+                                ui,
+                                "boost cooldown (s)",
+                                &mut edited.slide_boost_cooldown,
+                                0.0..=5.0,
+                            );
+                        });
+                    });
+                egui::CollapsingHeader::new("Gamepad look")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        // Raw stick values from Bevy, before any of our shaping. Pushing a stick up
+                        // should read y = +1. Useful for checking a controller's mapping.
+                        for (entity, name, pad) in &gamepads {
+                            let (l, r) = (pad.left_stick(), pad.right_stick());
+                            ui.monospace(
+                                name.map_or_else(|| format!("{entity}"), |n| n.to_string()),
+                            );
+                            ui.monospace(format!(
+                                "  L {:+.2} {:+.2}   R {:+.2} {:+.2}",
+                                l.x, l.y, r.x, r.y
+                            ));
+                        }
+                        let l = move_range.0;
+                        ui.monospace(format!(
+                            "  left stick range learned  (+x -x +y -y): {:.2} {:.2} {:.2} {:.2}",
+                            l[0], l[1], l[2], l[3]
+                        ));
+                        ui.monospace(format!(
+                            "  right stick range learned (+x -x +y -y): {:.2} {:.2} {:.2} {:.2}",
+                            turn_ramp.range[0],
+                            turn_ramp.range[1],
+                            turn_ramp.range[2],
+                            turn_ramp.range[3]
+                        ));
+                        egui::Grid::new("stick").num_columns(2).show(ui, |ui| {
+                            row(
+                                ui,
+                                "yaw speed (deg/s)",
+                                &mut edited.stick_yaw_speed,
+                                30.0..=720.0,
+                            );
+                            row(
+                                ui,
+                                "pitch speed (deg/s)",
+                                &mut edited.stick_pitch_speed,
+                                30.0..=720.0,
+                            );
+                            row(
+                                ui,
+                                "turn extra yaw",
+                                &mut edited.stick_turn_extra_yaw,
+                                0.0..=500.0,
+                            );
+                            row(
+                                ui,
+                                "turn extra pitch",
+                                &mut edited.stick_turn_extra_pitch,
+                                0.0..=500.0,
+                            );
+                            row(
+                                ui,
+                                "turn ramp time (s)",
+                                &mut edited.stick_turn_ramp_time,
+                                0.0..=1.0,
+                            );
+                            row(
+                                ui,
+                                "turn ramp delay (s)",
+                                &mut edited.stick_turn_ramp_delay,
+                                0.0..=1.0,
+                            );
+                            row(ui, "dead zone", &mut edited.stick_dead_zone, 0.0..=0.5);
+                            row(ui, "move dead zone", &mut edited.move_dead_zone, 0.0..=0.5);
+                            row(
+                                ui,
+                                "outer threshold",
+                                &mut edited.stick_outer_threshold,
+                                0.0..=0.3,
+                            );
+                            row(ui, "response curve", &mut edited.stick_curve, 1.0..=4.0);
+                            ui.label("invert Y");
+                            ui.checkbox(&mut edited.stick_invert_y, "");
+                            ui.end_row();
+                        });
+                    });
+                egui::CollapsingHeader::new("Sound volume")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        egui::Grid::new("sound").num_columns(2).show(ui, |ui| {
+                            row(ui, "master", &mut edited_sound.master, 0.0..=1.5);
+                            row(ui, "footsteps", &mut edited_sound.footsteps, 0.0..=2.0);
+                            row(ui, "jump", &mut edited_sound.jump, 0.0..=2.0);
+                            row(ui, "landing", &mut edited_sound.landing, 0.0..=2.0);
+                            row(ui, "slide", &mut edited_sound.slide, 0.0..=2.0);
+                            row(ui, "wind", &mut edited_sound.wind, 0.0..=2.0);
+                        });
+                    });
+            });
         });
 
     if edited != *tuning {
