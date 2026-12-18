@@ -1,7 +1,8 @@
 //! GRABBLE: first-person movement sandbox.
 //!
 //! Module map:
-//! - `level`:  greybox test level built from primitive meshes + Avian colliders.
+//! - `level`:  picks the level: a glTF map from `--map`, or the primitive greybox test level.
+//! - `map`:    loads Blender glTF maps, generates colliders, reads surface tags.
 //! - `player`: player spawn, input bindings, cursor handling, and the movement state machine.
 //! - `tuning`: one `MovementTuning` resource, edited live through an egui window.
 
@@ -12,6 +13,7 @@ use bevy_egui::EguiPlugin;
 use bevy_enhanced_input::prelude::*;
 
 mod level;
+mod map;
 mod player;
 mod tuning;
 
@@ -35,6 +37,6 @@ fn main() -> AppExit {
             // egui: immediate-mode debug UI. Used for the live movement tuning window.
             EguiPlugin::default(),
         ))
-        .add_plugins((level::plugin, player::plugin, tuning::plugin))
+        .add_plugins((level::plugin, map::plugin, player::plugin, tuning::plugin))
         .run()
 }

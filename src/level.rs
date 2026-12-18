@@ -1,14 +1,58 @@
-//! Greybox test level made of primitive meshes with matching static Avian colliders.
-//! This is a placeholder until the glTF kit arrives.
+//! Picks the level to play: a Blender glTF map if one was passed on the command line,
+//! otherwise the built-in greybox test level made of primitive meshes.
+//!
+//! ```sh
+//! cargo run                              # primitive test level
+//! cargo run -- --map maps/example.glb    # glTF map, path relative to assets/
+//! ```
 
 use avian3d::prelude::*;
 use bevy::prelude::*;
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_systems(Startup, spawn_level);
+    app.add_systems(Startup, (spawn_level, spawn_light));
+}
+
+/// The value after `--map`, if any.
+fn map_arg() -> Option<String> {
+    let mut args = std::env::args().skip(1);
+    while let Some(arg) = args.next() {
+        if arg == "--map" {
+            return args.next();
+        }
+        if let Some(path) = arg.strip_prefix("--map=") {
+            return Some(path.to_owned());
+        }
+    }
+    None
 }
 
 fn spawn_level(
+    mut commands: Commands,
+    asset_server: Res<AssetServer>,
+    meshes: ResMut<Assets<Mesh>>,
+    materials: ResMut<Assets<StandardMaterial>>,
+) {
+    match map_arg() {
+        Some(path) => crate::map::spawn_map(&mut commands, &asset_server, &path),
+        None => spawn_test_level(commands, meshes, materials),
+    }
+}
+
+/// Sun light, shared by every level. Maps can add their own lights on top.
+fn spawn_light(mut commands: Commands) {
+    commands.spawn((
+        DirectionalLight {
+            shadow_maps_enabled: true,
+            illuminance: 8_000.0,
+            ..default()
+        },
+        Transform::from_xyz(0.0, 1.0, 0.0).looking_at(vec3(-1.0, -2.0, -1.5), Vec3::Y),
+    ));
+}
+
+/// Greybox test level: primitive meshes with matching static Avian colliders.
+fn spawn_test_level(
     mut commands: Commands,
     mut meshes: ResMut<Assets<Mesh>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
@@ -78,13 +122,4 @@ fn spawn_level(
             Collider::cylinder(pillar_radius, pillar_height),
         ));
     }
-
-    commands.spawn((
-        DirectionalLight {
-            shadow_maps_enabled: true,
-            illuminance: 8_000.0,
-            ..default()
-        },
-        Transform::from_xyz(0.0, 1.0, 0.0).looking_at(vec3(-1.0, -2.0, -1.5), Vec3::Y),
-    ));
 }

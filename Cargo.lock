@@ -3290,6 +3290,7 @@ dependencies = [
  "bevy_ahoy",
  "bevy_egui",
  "bevy_enhanced_input",
+ "serde_json",
 ]
 
 [[package]]
