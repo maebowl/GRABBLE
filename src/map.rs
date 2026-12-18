@@ -6,7 +6,8 @@
 //!    Each node's tags come from its Blender object name prefix and its custom properties,
 //!    and are inherited by its children (tag an empty, and every mesh under it gets the tag).
 //! 3. Every mesh gets an Avian `ColliderConstructor` (built from the mesh by Avian next frame)
-//!    plus the surface marker components below.
+//!    plus the surface marker components below. Every surface is wallrunnable and grappleable
+//!    unless a tag opts it out.
 //! 4. An object named `spawn` (usually an empty) moves the player to its position.
 //!
 //! The authoring rules for Blender are in `docs/map-authoring.md`. Keep the two in sync.
@@ -64,15 +65,27 @@ enum ColliderKind {
 }
 
 /// Tags gathered from one glTF node, merged with its parent's.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug)]
 struct NodeTags {
     collider: ColliderKind,
     wallrun: bool,
     grapple: bool,
 }
 
+/// Everything is wallrunnable and grappleable unless tagged otherwise.
+impl Default for NodeTags {
+    fn default() -> Self {
+        Self {
+            collider: ColliderKind::Trimesh,
+            wallrun: true,
+            grapple: true,
+        }
+    }
+}
+
 impl NodeTags {
-    /// Name prefixes, stackable in any order: `wall_grapple_Tower` is both.
+    /// Name prefixes, stackable in any order: `nowall_nograpple_Glass` opts out of both.
+    /// `wall_` / `grapple_` switch a tag back on under an opted-out parent.
     /// Matching ignores case. Blender's `.001` suffixes are harmless since only prefixes count.
     fn apply_name(&mut self, name: &str) {
         let mut rest = name.to_ascii_lowercase();
@@ -81,6 +94,8 @@ impl NodeTags {
                 break;
             };
             match token {
+                "nowall" => self.wallrun = false,
+                "nograpple" => self.grapple = false,
                 "wall" => self.wallrun = true,
                 "grapple" => self.grapple = true,
                 "convex" => self.collider = ColliderKind::Convex,
@@ -92,7 +107,7 @@ impl NodeTags {
     }
 
     /// Blender custom properties, exported as glTF `extras` (a JSON object).
-    /// Properties override prefixes, so `wallrun = 0` can switch off an inherited tag.
+    /// Properties override prefixes, so `wallrun = 1` can switch an inherited `nowall_` back on.
     fn apply_extras(&mut self, extras: &str) {
         let Ok(serde_json::Value::Object(props)) = serde_json::from_str(extras) else {
             return;
@@ -197,11 +212,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn name_prefixes_stack() {
+    fn everything_is_tagged_by_default() {
         let mut t = NodeTags::default();
-        t.apply_name("Wall_grapple_Tower.001");
+        t.apply_name("Floor.003");
         assert!(t.wallrun && t.grapple);
         assert_eq!(t.collider, ColliderKind::Trimesh);
+    }
+
+    #[test]
+    fn name_prefixes_stack() {
+        let mut t = NodeTags::default();
+        t.apply_name("NoWall_nograpple_Glass.001");
+        assert!(!t.wallrun && !t.grapple);
 
         let mut t = NodeTags::default();
         t.apply_name("nocollide_Bush");
@@ -209,16 +231,22 @@ mod tests {
 
         // A prefix-looking word later in the name is not a tag.
         let mut t = NodeTags::default();
-        t.apply_name("Big_wall_01");
-        assert!(!t.wallrun);
+        t.apply_name("Big_nowall_01");
+        assert!(t.wallrun);
+
+        // A child can switch a tag back on under an opted-out parent.
+        let mut t = NodeTags::default();
+        t.apply_name("nowall_Group");
+        t.apply_name("wall_Panel");
+        assert!(t.wallrun);
     }
 
     #[test]
     fn extras_override_prefixes() {
         let mut t = NodeTags::default();
-        t.apply_name("wall_Panel");
-        t.apply_extras(r#"{"wallrun": 0, "grapple": true, "collider": "convex"}"#);
-        assert!(!t.wallrun && t.grapple);
+        t.apply_name("nowall_Panel");
+        t.apply_extras(r#"{"wallrun": 1, "grapple": false, "collider": "convex"}"#);
+        assert!(t.wallrun && !t.grapple);
         assert_eq!(t.collider, ColliderKind::Convex);
     }
 }

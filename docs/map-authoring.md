@@ -16,9 +16,12 @@ The game turns every mesh into a collider and reads a few tags you set on the ob
 
 ## 2. Tag the objects
 
+**By default, every surface is wallrunnable and grappleable** and gets an exact-mesh collider.
+You only tag the exceptions.
+
 Tags go on **objects** (what you see in the Outliner), not on mesh data or materials.
-A tag on a parent (an empty or collection-instance parent) applies to every child under it,
-so you can parent all the hookable pillars to one empty named `grapple_Pillars`.
+A tag on a parent (an empty) applies to every child under it, so parenting all the glass panels
+to one empty named `nograpple_Glass` makes them all unhookable.
 
 ### Name prefixes (quick way)
 
@@ -27,14 +30,13 @@ Case doesn't matter, and Blender's `.001` endings are fine.
 
 | Prefix       | Meaning                                                   |
 | ------------ | --------------------------------------------------------- |
-| `wall_`      | Wallrunnable surface                                      |
-| `grapple_`   | The grappling hook can attach here                        |
+| `nowall_`    | Can't wallrun on it                                       |
+| `nograpple_` | The grappling hook can't attach to it                     |
 | `convex_`    | Collider is a convex hull instead of the exact mesh       |
 | `nocollide_` | No collider at all (decoration only)                      |
+| `wall_`, `grapple_` | Switch a tag back on for a child under a `nowall_` / `nograpple_` parent |
 
-Examples: `wall_LongWall`, `grapple_wall_Tower.003`, `nocollide_Bushes`.
-
-Objects with no prefix still get an exact-mesh collider. They just aren't wallrunnable or hookable.
+Examples: `nograpple_Window`, `nowall_nograpple_Fence.003`, `nocollide_Bushes`.
 
 ### Custom properties (same tags, more control)
 
@@ -42,12 +44,12 @@ In **Object Properties > Custom Properties**, add:
 
 | Property   | Type          | Values                                     |
 | ---------- | ------------- | ------------------------------------------ |
-| `wallrun`  | Bool or Int   | on / 1 = wallrunnable, off / 0 = not        |
-| `grapple`  | Bool or Int   | on / 1 = hookable, off / 0 = not            |
-| `collider` | String        | `trimesh` (default), `convex`, or `none`    |
+| `wallrun`  | Bool or Int   | off / 0 = can't wallrun, on / 1 = can (default) |
+| `grapple`  | Bool or Int   | off / 0 = can't hook, on / 1 = can (default)    |
+| `collider` | String        | `trimesh` (default), `convex`, or `none`   |
 
-Custom properties win over name prefixes, so a child can opt out of a tag it inherits from its
-parent (for example `grapple = 0` on one pillar under `grapple_Pillars`).
+Custom properties win over name prefixes, so a child can switch back on a tag its parent turned
+off (for example `wallrun = 1` on one pillar under `nowall_Pillars`).
 
 ### Player spawn
 
@@ -76,8 +78,10 @@ The path is relative to `assets/`. Plain `cargo run` still loads the built-in pr
 After re-exporting, restart the game to see changes. The console prints how many mesh colliders it
 built and warns if there's no `spawn`.
 
-`assets/maps/example.glb` is a tiny sample (floor, wallrun wall, two hookable pillars, a crane tagged
-with custom properties, a decoration banner with no collider, and a spawn point) to compare against.
+`assets/maps/example.glb` is a tiny sample to compare against: a floor and wall with no tags, a
+`nograpple_` ledge, two pillars under a `nowall_` empty (one switched back on with `wallrun = 1`), a crane
+with `wallrun = 0`, a `nocollide_` banner, and a spawn point. It loads as 6 colliders, 4 wallrunnable,
+5 grappleable.
 
 ## What the game does with tags (for code)
 
@@ -89,6 +93,6 @@ so a grapple or wallrun check is `grappleable.contains(hit.entity)`.
 
 [Skein](https://bevy-skein.netlify.app) is a Blender add-on that lets you attach real Bevy components
 to objects in Blender. It does support Bevy 0.19 (`bevy_skein` 0.6; 0.7 is for Bevy 0.20).
-We're not using it yet because the two tags above don't need it, and it adds a step (running the game
+We're not using it yet because the on/off tags above don't need it, and it adds a step (running the game
 with Bevy Remote so Blender can fetch the component list). It's worth adding once maps need more than
 on/off tags, such as per-surface grapple settings, moving platforms or triggers.
