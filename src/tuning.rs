@@ -135,9 +135,11 @@ pub struct MovementTuning {
     /// Slide friction multiplier while heading straight downhill. 0 = no friction downhill, so
     /// slides keep speeding up; 1 = same friction as flat ground (speed tops out).
     pub slide_downhill_friction_scale: f32,
-    /// Speed added when a slide starts from the ground (m/s). Not given on slide-hop landings.
+    /// Speed added when a slide starts (m/s), up to `slide_boost_cap`.
     pub slide_boost: f32,
-    /// Time before another slide boost can happen (s).
+    /// The slide boost never takes you above this speed (m/s).
+    pub slide_boost_cap: f32,
+    /// Time since you last entered a slide before the boost can happen again (s).
     pub slide_boost_cooldown: f32,
     /// CPMA-style air control strength (Quake units, see `player::air`). Hold the stick forward
     /// in the air and turn the camera to curve your hop without losing speed. 0 = off.
@@ -258,8 +260,10 @@ impl Default for MovementTuning {
             slide_slope_gravity: 1.0,
             // Apex: downhill slopes counteract slide friction, so speed can build.
             slide_downhill_friction_scale: 0.0,
-            // Apex slideboost: +150 u/s on slide start, 2 s cooldown.
+            // Apex slideboost: +150 u/s on slide start, capped at 400 u/s, 2 s cooldown from
+            // the last slide entry.
             slide_boost: 150.0 * UNIT,
+            slide_boost_cap: 400.0 * UNIT,
             slide_boost_cooldown: 2.0,
             // Xonotic physicsCPMA.cfg (from the CPM dev docs): sv_aircontrol 150, power 2,
             // penalty 0.
@@ -480,6 +484,12 @@ fn tuning_window(
                                 0.0..=1.0,
                             );
                             row(ui, "boost (m/s)", &mut edited.slide_boost, 0.0..=10.0);
+                            row(
+                                ui,
+                                "boost cap (m/s)",
+                                &mut edited.slide_boost_cap,
+                                0.0..=40.0,
+                            );
                             row(
                                 ui,
                                 "slide-jump speed x",

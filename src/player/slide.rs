@@ -65,7 +65,8 @@ fn release_slide(event: On<Complete<SlideButton>>, mut slides: Query<&mut SlideS
 pub struct SlideState {
     /// Consecutive fixed ticks that started on the ground. 1 = this is the landing tick.
     grounded_ticks: u32,
-    /// Seconds since the last slide boost.
+    /// Seconds since the last slide *entry* (boosted or not). Apex times the boost cooldown
+    /// from entering a slide, so tapping slide every hop can't farm boosts.
     since_boost: f32,
     /// Slide button currently held.
     pub button_held: bool,
@@ -125,12 +126,15 @@ fn enter_or_exit_slide(
             MovementState::Ground | MovementState::Air
                 if grounded && crouching && speed >= tuning.slide_start_speed =>
             {
-                let landing = slide.grounded_ticks == 1;
-                // Boost only slides started on the ground, so slide-hops can't stack boosts.
-                if !landing && slide.since_boost >= tuning.slide_boost_cooldown {
-                    velocity.0 += horizontal / speed * tuning.slide_boost;
-                    slide.since_boost = 0.0;
+                // Apex slideboost rules (apexmovement.tech, Fundamental Slide Tech): the boost
+                // needs 2 s since you last *entered* a slide, and only tops you up to a cap
+                // (400 u/s), so it helps a slide from a run but adds nothing to a fast chain.
+                if slide.since_boost >= tuning.slide_boost_cooldown {
+                    let boosted =
+                        (speed + tuning.slide_boost).min(tuning.slide_boost_cap.max(speed));
+                    velocity.0 += horizontal / speed * (boosted - speed);
                 }
+                slide.since_boost = 0.0;
                 timer.transition(&mut state, MovementState::Slide);
             }
             _ => {}
