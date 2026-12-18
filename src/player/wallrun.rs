@@ -477,7 +477,154 @@ fn horizontal_normal(normal: Vec3) -> Vec3 {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
+    use bevy::time::{Stopwatch, TimeUpdateStrategy};
+    use bevy_enhanced_input::prelude::EnhancedInputPlugin;
+
     use super::*;
+    use crate::player::{CROUCH_HEIGHT, PLAYER_HEIGHT, PLAYER_RADIUS, jump, slide, state};
+
+    #[derive(Resource, Default)]
+    struct Pad {
+        jump: bool,
+    }
+
+    fn feed_input(mut pad: ResMut<Pad>, mut inputs: Query<&mut AccumulatedInput>) {
+        for mut input in &mut inputs {
+            input.last_movement = Some(Vec2::Y);
+            if std::mem::take(&mut pad.jump) {
+                input.jumped = Some(Stopwatch::new());
+            }
+        }
+    }
+
+    /// Headless: a 100 m wall along Z on the player's right, floor far below. The player starts
+    /// beside it in the air, moving along it (-Z, the default look direction) with the stick
+    /// forward.
+    fn wall_app() -> (App, Entity) {
+        let tuning = MovementTuning::default();
+        let mut app = App::new();
+        app.add_plugins((
+            MinimalPlugins,
+            TransformPlugin,
+            AssetPlugin::default(),
+            bevy::mesh::MeshPlugin,
+            bevy::scene::ScenePlugin,
+            PhysicsPlugins::default(),
+            EnhancedInputPlugin,
+            AhoyPlugins::default(),
+            state::plugin,
+            jump::plugin,
+            slide::plugin,
+            plugin,
+        ))
+        .insert_resource(TimeUpdateStrategy::ManualDuration(Duration::from_secs_f32(
+            1.0 / 60.0,
+        )))
+        .insert_resource(tuning.clone())
+        .init_resource::<Pad>()
+        .add_systems(
+            RunFixedMainLoop,
+            feed_input.in_set(RunFixedMainLoopSystems::BeforeFixedMainLoop),
+        );
+        app.finish();
+        app.cleanup();
+
+        // Floor top at y = 0, wall face at x = 0.5.
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(200.0, 1.0, 200.0),
+            Transform::from_xyz(0.0, -0.5, 0.0),
+        ));
+        app.world_mut().spawn((
+            RigidBody::Static,
+            Collider::cuboid(1.0, 20.0, 100.0),
+            Transform::from_xyz(1.0, 10.0, -50.0),
+        ));
+        let mut controller = CharacterController::default();
+        tuning.apply_to(&mut controller);
+        controller.crouch_height = CROUCH_HEIGHT;
+        let player = app
+            .world_mut()
+            .spawn((
+                Player,
+                state::MovementState::default(),
+                jump::LandingGate::default(),
+                slide::SlideState::default(),
+                controller,
+                Collider::cylinder(PLAYER_RADIUS, PLAYER_HEIGHT),
+                Transform::from_xyz(0.5 - PLAYER_RADIUS - 0.05, 8.0, -2.0),
+                LinearVelocity(vec3(0.0, 1.0, -7.0)),
+            ))
+            .id();
+        (app, player)
+    }
+
+    fn run(app: &mut App, seconds: f32) {
+        for _ in 0..(seconds * 60.0) as usize {
+            app.update();
+        }
+    }
+
+    #[test]
+    fn runs_along_wall_speeds_up_and_wall_jumps_off() {
+        let (mut app, player) = wall_app();
+        run(&mut app, 0.6);
+        let world = app.world();
+        let state = *world.get::<MovementState>(player).unwrap();
+        let v = world.get::<LinearVelocity>(player).unwrap().0;
+        let y = world.get::<Transform>(player).unwrap().translation.y;
+        println!("on wall: state {state:?}, v {v:?}, y {y:.2}");
+        assert_eq!(state, MovementState::Wallrun);
+        // TF2 max wallrun speed, reached from 7 m/s within the first ~0.1 s.
+        let tuning = MovementTuning::default();
+        assert!(
+            (-v.z - tuning.wallrun_max_speed).abs() < 0.2,
+            "speed {}",
+            -v.z
+        );
+        // No gravity on the wall: still near the starting height.
+        assert!(y > 7.5, "fell to {y}");
+
+        app.world_mut().resource_mut::<Pad>().jump = true;
+        run(&mut app, 0.1);
+        let world = app.world();
+        let state = *world.get::<MovementState>(player).unwrap();
+        let v = world.get::<LinearVelocity>(player).unwrap().0;
+        println!("after wall jump: state {state:?}, v {v:?}");
+        assert_eq!(state, MovementState::Air);
+        assert!(v.x < -4.0, "kicked away from the wall: {}", v.x);
+        assert!(
+            -v.z > tuning.wallrun_max_speed - 0.5,
+            "kept speed along wall: {}",
+            -v.z
+        );
+    }
+
+    #[test]
+    fn falls_off_after_time_limit() {
+        let (mut app, player) = wall_app();
+        run(&mut app, MovementTuning::default().wallrun_time_limit + 0.3);
+        let state = *app.world().get::<MovementState>(player).unwrap();
+        assert_ne!(state, MovementState::Wallrun);
+    }
+
+    #[test]
+    fn no_wallrun_marker_blocks_the_wall() {
+        let (mut app, player) = wall_app();
+        let walls: Vec<Entity> = app
+            .world_mut()
+            .query_filtered::<Entity, (With<Collider>, Without<Player>)>()
+            .iter(app.world())
+            .collect();
+        for wall in walls {
+            app.world_mut().entity_mut(wall).insert(NoWallrun);
+        }
+        run(&mut app, 0.6);
+        let state = *app.world().get::<MovementState>(player).unwrap();
+        assert_ne!(state, MovementState::Wallrun);
+    }
 
     #[test]
     fn sink_starts_late_and_reaches_full_at_time_limit() {
