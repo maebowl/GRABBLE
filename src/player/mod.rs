@@ -10,13 +10,14 @@ use bevy_enhanced_input::prelude::*;
 
 use crate::tuning::MovementTuning;
 
+pub mod jump;
 pub mod look;
 pub mod state;
 
-pub use state::{MovementState, StateTimer};
+pub use state::{MovementState, PlayerSystems, StateTimer};
 
 pub(super) fn plugin(app: &mut App) {
-    app.add_plugins((state::plugin, look::plugin))
+    app.add_plugins((state::plugin, look::plugin, jump::plugin))
         .add_input_context::<PlayerInput>()
         .add_systems(Startup, (spawn_player, lock_cursor_on_start))
         .add_systems(Update, (toggle_ui_mode, log_gamepad_connections));
@@ -42,6 +43,8 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
             Name::new("Player"),
             Player,
             MovementState::default(),
+            jump::LandingGate::default(),
+            look::TurnRamp::default(),
             controller,
             // Ahoy's docs: the KCC behaves best with a cylinder. 0.4 m radius, 1.8 m tall.
             Collider::cylinder(0.4, 1.8),
@@ -56,7 +59,13 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
                     Bindings::spawn((Cardinal::wasd_keys(), Axial::left_stick())),
                 ),
                 (
+                    // `Press` fires once per button press. Without a condition the action
+                    // fires every frame while held, and Ahoy treats each fire as a fresh jump:
+                    // holding auto-hops, so you never stay grounded long enough for ground
+                    // accel or friction, and the buffered input jumps again after release.
+                    // Ahoy's own playground example binds Jump the same way.
                     Action::<Jump>::new(),
+                    bevy_enhanced_input::prelude::Press::default(),
                     bindings![KeyCode::Space, GamepadButton::South],
                 ),
                 (

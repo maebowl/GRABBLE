@@ -8,6 +8,8 @@
 //! are "how fast you reach wish speed": acceleration per tick = speed * hz * dt.
 
 use avian3d::prelude::LinearVelocity;
+use std::time::Duration;
+
 use bevy::prelude::*;
 use bevy_ahoy::prelude::*;
 use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
@@ -23,6 +25,11 @@ pub(super) fn plugin(app: &mut App) {
         .add_systems(EguiPrimaryContextPass, tuning_window);
 }
 
+/// Source / Titanfall "hammer units" to meters. Their player hull is 72 units tall, which matches
+/// our 1.8 m collider at 1 unit = 1 inch. Ahoy's own defaults use the same scale in places
+/// (`stop_speed` 2.54 = 100 units, `max_air_wish_speed` 0.76 = 30 units).
+const UNIT: f32 = 0.0254;
+
 #[derive(Resource, Clone, Debug, PartialEq, Reflect)]
 #[reflect(Resource)]
 pub struct MovementTuning {
@@ -34,10 +41,11 @@ pub struct MovementTuning {
     pub friction_hz: f32,
     /// Below this speed, friction acts as if you were moving this fast, so you stop fully.
     pub stop_speed: f32,
-    /// Air acceleration. With `air_speed` this sets how much you can steer mid-air.
+    /// Air acceleration rate. Effective accel = `speed * air_acceleration_hz` (m/s^2).
     pub air_acceleration_hz: f32,
-    /// Max speed air input can add in the wish direction (Quake-style air strafing cap).
-    pub air_speed: f32,
+    /// Air control cap: the most air input can add along the stick direction (m/s). This is
+    /// Ahoy's `max_air_wish_speed`. Low = committed jumps, high = steer freely mid-air.
+    pub max_air_wish_speed: f32,
     /// Hard cap on total speed (m/s).
     pub max_speed: f32,
     /// Gravity (m/s^2, positive = down).
@@ -46,12 +54,30 @@ pub struct MovementTuning {
     pub jump_height: f32,
     /// Speed multiplier while crouched.
     pub crouch_speed_scale: f32,
+    /// Tallest step you walk up without jumping (m).
+    pub step_size: f32,
+    /// A jump pressed this long before landing still fires on landing (s).
+    pub jump_buffer: f32,
+    /// You can still jump this long after walking off a ledge (s).
+    pub coyote_time: f32,
+    /// Fixed ticks (64 per second) of ground movement every landing gets before a buffered jump
+    /// fires. 0 = pure bunnyhop, no speed lost. See `player::jump`.
+    pub landing_ticks: u32,
 
     /// Right stick turn speed at full tilt, degrees per second.
     pub stick_yaw_speed: f32,
     pub stick_pitch_speed: f32,
+    /// Extra turn speed (deg/s) that fades in while the stick is held at full tilt.
+    pub stick_turn_extra_yaw: f32,
+    pub stick_turn_extra_pitch: f32,
+    /// How long the extra turn speed takes to fade in (s).
+    pub stick_turn_ramp_time: f32,
+    /// How long the stick must sit at full tilt before the ramp starts (s).
+    pub stick_turn_ramp_delay: f32,
     /// Right stick radial dead zone, 0..1.
     pub stick_dead_zone: f32,
+    /// Stick reads full tilt this far before the physical edge, 0..1.
+    pub stick_outer_threshold: f32,
     /// Right stick response curve exponent. 1 = linear, higher = finer aim near center.
     pub stick_curve: f32,
     /// Flip right stick vertical look.
@@ -59,23 +85,52 @@ pub struct MovementTuning {
 }
 
 impl Default for MovementTuning {
-    /// Starts from Ahoy's defaults so nothing changes until you move a slider.
+    /// Momentum-heavy starting point. Sources (TF2 = Titanfall 2 MP pilot, `pilot_mp.set`;
+    /// Source = Source SDK `movevars_shared.cpp`):
     fn default() -> Self {
-        let c = CharacterController::default();
         Self {
-            speed: c.speed,
-            acceleration_hz: c.acceleration_hz,
-            friction_hz: c.friction_hz,
-            stop_speed: c.stop_speed,
-            air_acceleration_hz: c.air_acceleration_hz,
-            air_speed: c.air_speed,
-            max_speed: c.max_speed,
-            gravity: c.gravity,
-            jump_height: c.jump_height,
-            crouch_speed_scale: c.crouch_speed_scale,
-            stick_yaw_speed: 240.0,
-            stick_pitch_speed: 170.0,
-            stick_dead_zone: 0.12,
+            // TF2 sprintspeed 260 u/s. No sprint button yet, so this is always-sprint.
+            speed: 260.0 * UNIT,
+            // Between Source (10) and heavier. Full speed in ~1/6 s.
+            acceleration_hz: 6.0,
+            // Source sv_friction 4 (Ahoy default is 12). Coasting to a stop takes ~0.6 s.
+            friction_hz: 4.0,
+            // Source sv_stopspeed 100 u/s.
+            stop_speed: 100.0 * UNIT,
+            // TF2 airAcceleration 540 u/s^2, expressed in Ahoy's per-wish-speed form.
+            air_acceleration_hz: 540.0 / 260.0,
+            // TF2 airSpeed 70 u/s (Source uses 30).
+            max_air_wish_speed: 70.0 * UNIT,
+            // Source sv_maxvelocity 3500 u/s. Only a safety cap.
+            max_speed: 3500.0 * UNIT,
+            // Source sv_gravity 800 u/s^2 x TF2 pilot gravityscale 0.8. TF2's own sv_gravity
+            // isn't published in the set files, so this assumes the Source default.
+            gravity: 800.0 * 0.8 * UNIT,
+            // TF2 jumpheight 60 u.
+            jump_height: 60.0 * UNIT,
+            // TF2 crouch speed 80 / walk speed 173.5.
+            crouch_speed_scale: 80.0 / 173.5,
+            // TF2 stepheight 18 u.
+            step_size: 18.0 * UNIT,
+            // Ahoy defaults.
+            jump_buffer: 0.15,
+            coyote_time: 0.1,
+            // Our own guess: ~31 ms of ground contact per landing. Raise for more speed loss
+            // per hop, 0 for Source-style bhop.
+            landing_ticks: 2,
+            // Stick look: Respawn's custom look control defaults (Apex; the same
+            // `gamepad_custom_*` settings exist in Titanfall 2), read from an untouched Apex
+            // profile.cfg with `gamepad_custom_enabled "0"`.
+            stick_yaw_speed: 160.0,      // gamepad_custom_hip_yaw
+            stick_pitch_speed: 120.0,    // gamepad_custom_hip_pitch
+            stick_turn_extra_yaw: 220.0, // gamepad_custom_hip_turn_yaw
+            stick_turn_extra_pitch: 0.0, // gamepad_custom_hip_turn_pitch
+            stick_turn_ramp_time: 0.33,  // gamepad_custom_hip_turn_time
+            stick_turn_ramp_delay: 0.0,  // gamepad_custom_hip_turn_delay
+            stick_dead_zone: 0.15,       // gamepad_custom_deadzone_in
+            stick_outer_threshold: 0.02, // gamepad_custom_deadzone_out
+            // Respawn's curve setting (10) is on its own scale with no published formula, so
+            // this exponent is our own pick: half tilt = quarter speed.
             stick_curve: 2.0,
             stick_invert_y: false,
         }
@@ -83,18 +138,21 @@ impl Default for MovementTuning {
 }
 
 impl MovementTuning {
-    /// Copies the Ahoy fields. Stick look values are read directly by `player::look`.
+    /// Copies the Ahoy fields. Stick look and landing values are read directly by `player`.
     pub fn apply_to(&self, c: &mut CharacterController) {
         c.speed = self.speed;
         c.acceleration_hz = self.acceleration_hz;
         c.friction_hz = self.friction_hz;
         c.stop_speed = self.stop_speed;
         c.air_acceleration_hz = self.air_acceleration_hz;
-        c.air_speed = self.air_speed;
+        c.max_air_wish_speed = self.max_air_wish_speed;
         c.max_speed = self.max_speed;
         c.gravity = self.gravity;
         c.jump_height = self.jump_height;
         c.crouch_speed_scale = self.crouch_speed_scale;
+        c.step_size = self.step_size;
+        c.jump_input_buffer = Duration::from_secs_f32(self.jump_buffer);
+        c.coyote_time = Duration::from_secs_f32(self.coyote_time);
     }
 }
 
@@ -140,7 +198,12 @@ fn tuning_window(
                     &mut edited.air_acceleration_hz,
                     0.0..=100.0,
                 );
-                row(ui, "air speed", &mut edited.air_speed, 0.0..=20.0);
+                row(
+                    ui,
+                    "air control (m/s)",
+                    &mut edited.max_air_wish_speed,
+                    0.0..=10.0,
+                );
                 row(ui, "max speed", &mut edited.max_speed, 5.0..=200.0);
                 row(ui, "gravity", &mut edited.gravity, 0.0..=80.0);
                 row(ui, "jump height", &mut edited.jump_height, 0.0..=6.0);
@@ -150,6 +213,12 @@ fn tuning_window(
                     &mut edited.crouch_speed_scale,
                     0.05..=1.0,
                 );
+                row(ui, "step size", &mut edited.step_size, 0.0..=1.0);
+                row(ui, "jump buffer (s)", &mut edited.jump_buffer, 0.0..=0.4);
+                row(ui, "coyote time (s)", &mut edited.coyote_time, 0.0..=0.4);
+                ui.label("landing ticks");
+                ui.add(egui::Slider::new(&mut edited.landing_ticks, 0..=10));
+                ui.end_row();
             });
 
             ui.separator();
@@ -177,7 +246,37 @@ fn tuning_window(
                     &mut edited.stick_pitch_speed,
                     30.0..=720.0,
                 );
+                row(
+                    ui,
+                    "turn extra yaw",
+                    &mut edited.stick_turn_extra_yaw,
+                    0.0..=500.0,
+                );
+                row(
+                    ui,
+                    "turn extra pitch",
+                    &mut edited.stick_turn_extra_pitch,
+                    0.0..=500.0,
+                );
+                row(
+                    ui,
+                    "turn ramp time (s)",
+                    &mut edited.stick_turn_ramp_time,
+                    0.0..=1.0,
+                );
+                row(
+                    ui,
+                    "turn ramp delay (s)",
+                    &mut edited.stick_turn_ramp_delay,
+                    0.0..=1.0,
+                );
                 row(ui, "dead zone", &mut edited.stick_dead_zone, 0.0..=0.5);
+                row(
+                    ui,
+                    "outer threshold",
+                    &mut edited.stick_outer_threshold,
+                    0.0..=0.3,
+                );
                 row(ui, "response curve", &mut edited.stick_curve, 1.0..=4.0);
                 ui.label("invert Y");
                 ui.checkbox(&mut edited.stick_invert_y, "");
@@ -185,7 +284,7 @@ fn tuning_window(
             });
 
             ui.separator();
-            if ui.button("Reset to Ahoy defaults").clicked() {
+            if ui.button("Reset to defaults").clicked() {
                 edited = MovementTuning::default();
             }
         });
