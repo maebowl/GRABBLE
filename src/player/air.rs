@@ -19,7 +19,7 @@
 use bevy::prelude::*;
 use bevy_ahoy::{input::AccumulatedInput, prelude::*};
 
-use super::{Player, PlayerSystems};
+use super::{MovementState, Player, PlayerSystems};
 use crate::tuning::{MovementTuning, UNIT};
 
 pub(super) fn plugin(app: &mut App) {
@@ -37,12 +37,14 @@ fn apply_air_control(
             &mut avian3d::prelude::LinearVelocity,
             &AccumulatedInput,
             &CharacterControllerState,
+            &MovementState,
         ),
         With<Player>,
     >,
 ) {
-    for (mut velocity, input, kcc) in &mut players {
-        if kcc.grounded.is_some() || tuning.air_control <= 0.0 {
+    for (mut velocity, input, kcc, state) in &mut players {
+        // Wallrun steers along the wall itself (`player::wallrun`).
+        if kcc.grounded.is_some() || tuning.air_control <= 0.0 || *state == MovementState::Wallrun {
             continue;
         }
         let Some(stick) = input.last_movement else {

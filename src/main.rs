@@ -39,6 +39,12 @@ fn main() -> AppExit {
             // egui: immediate-mode debug UI. Used for the live movement tuning window.
             EguiPlugin::default(),
         ))
-        .add_plugins((level::plugin, map::plugin, player::plugin, sound::plugin, tuning::plugin))
+        .add_plugins((
+            level::plugin,
+            map::plugin,
+            player::plugin,
+            sound::plugin,
+            tuning::plugin,
+        ))
         .run()
 }
