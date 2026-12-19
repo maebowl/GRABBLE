@@ -864,14 +864,18 @@ fn cycle_preset(
     mut tuning: ResMut<MovementTuning>,
     mut toast: ResMut<PresetToast>,
     capture: Res<crate::controls::Capture>,
+    cursor: Single<&bevy::window::CursorOptions>,
 ) {
     if capture.active() {
         return;
     }
+    // While the UI is open (cursor free), the D-pad moves through the Maps menu instead.
+    let ui_open = cursor.grab_mode == bevy::window::CursorGrabMode::None;
     let pressed = keys.just_pressed(KeyCode::KeyG)
-        || gamepads
-            .iter()
-            .any(|pad| pad.just_pressed(GamepadButton::DPadUp));
+        || (!ui_open
+            && gamepads
+                .iter()
+                .any(|pad| pad.just_pressed(GamepadButton::DPadUp)));
     if !pressed {
         return;
     }
