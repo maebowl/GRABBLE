@@ -59,6 +59,20 @@
 //! coolasjake.github.io/projects/grappling-hooks.html, which found springs bouncy and bad at
 //! keeping momentum.
 //!
+//! # Balance (so the grapple connects slide, bhop and wallrun instead of replacing them)
+//!
+//! - **Charges** (`charges`, default 2): each throw uses one; they refill after
+//!   `recharge_delay`, faster while sliding or wallrunning and slower in the air, so the other
+//!   tech is how you get grapples back. Titanfall 2 has two charges: Respawn tried one in 2017,
+//!   saw only "a small shift" in what players picked, and went back to two (PC Gamer,
+//!   "Titanfall 2 patch brings ... grapple charges", Operation Endeavor). TF2's meter refills
+//!   after `grapple_power_regen_delay 3` s; the refill rate's formula isn't public.
+//! - **Speed cap** (`speed_cap`): the grapple's own pull and steering stop adding speed past
+//!   this, but never take away speed you brought in. Above the cap the pull only turns you. So
+//!   the fastest lines come from slide-jumps and wallruns *into* the grapple.
+//! - **Bite redirect** (`bite_redirect`): optionally aim your incoming speed at the anchor when
+//!   the hook bites, which makes the grapple a way to redirect momentum rather than make it.
+//!
 //! # Surfaces
 //!
 //! Every surface is grappleable unless its collider has [`NoGrapple`] (see
@@ -138,6 +152,26 @@ pub struct GrappleTuning {
     pub aim_friction: f32,
     /// Seconds after letting go before you can fire again.
     pub cooldown: f32,
+
+    /// Balance: charges, like Titanfall 2's two grapple charges. Each throw uses one.
+    /// 0 = unlimited.
+    pub charges: u32,
+    /// Seconds to refill one charge at the base rate.
+    pub recharge_time: f32,
+    /// Recharging waits this long after you let go (s). TF2 `grapple_power_regen_delay` 3.
+    pub recharge_delay: f32,
+    /// Recharge speed multipliers by state, so the other movement tech refills the grapple.
+    pub recharge_ground: f32,
+    pub recharge_air: f32,
+    pub recharge_slide: f32,
+    pub recharge_wallrun: f32,
+    /// The grapple's pull and steering can't take you faster than this (m/s). Speed you bring
+    /// in (slide-jump, wallrun, falls on the swing) is kept, and above the cap the pull only
+    /// turns you toward the anchor. 0 = no cap.
+    pub speed_cap: f32,
+    /// On bite, turn this much of your current velocity toward the anchor, keeping its speed.
+    /// High = the grapple is a way to aim the speed you already have. 0 = off.
+    pub bite_redirect: f32,
 
     /// The pull/swing blend. 0 = pure swing (pendulum), 1 = full pull.
     pub pull_strength: f32,
@@ -269,7 +303,16 @@ impl Default for GrappleTuning {
             hook_speed: 120.0,          // our pick (~0.2 s to full range)
             aim_assist_angle: 4.0,      // our pick
             aim_friction: 0.55,         // our pick
-            cooldown: 0.25,             // our pick; TF2 uses charges instead
+            cooldown: 0.25,             // our pick
+            charges: 2,                 // TF2 (two charges since Operation Endeavor, 2017)
+            recharge_time: 4.0,         // our pick; TF2's regen formula isn't public
+            recharge_delay: 1.0,        // our pick; TF2 grapple_power_regen_delay is 3
+            recharge_ground: 1.0,
+            recharge_air: 0.5,          // our pick: refill by touching down...
+            recharge_slide: 2.0,        // ...and faster by sliding...
+            recharge_wallrun: 2.0,      // ...or wallrunning
+            speed_cap: 14.0,            // our pick: ~2x sprint; slide-jumps go up to 33
+            bite_redirect: 0.0,
             pull_strength: 1.0,         // our pick
             pull_accel: 30.0,           // our pick; TF2's pull isn't in its files
             pull_max_speed: 18.0,       // our pick
@@ -306,6 +349,10 @@ pub fn tuning_ui(ui: &mut egui::Ui, t: &mut GrappleTuning) {
         }
     });
     ui.label("D-pad up / G cycles presets in game.");
+    ui.horizontal(|ui| {
+        ui.label("charges (0 = unlimited)");
+        ui.add(egui::Slider::new(&mut t.charges, 0..=5));
+    });
     ui.checkbox(
         &mut t.rope_takes_slack,
         "rope takes up slack (off = fixed-length rope, never reels in)",
@@ -330,6 +377,14 @@ pub fn tuning_ui(ui: &mut egui::Ui, t: &mut GrappleTuning) {
         row("aim assist cone (deg)", &mut t.aim_assist_angle, 0.0..=15.0);
         row("aim slowdown near edges", &mut t.aim_friction, 0.1..=1.0);
         row("cooldown (s)", &mut t.cooldown, 0.0..=3.0);
+        row("speed cap (0 = none)", &mut t.speed_cap, 0.0..=60.0);
+        row("bite redirect", &mut t.bite_redirect, 0.0..=1.0);
+        row("recharge time (s)", &mut t.recharge_time, 0.1..=20.0);
+        row("recharge delay (s)", &mut t.recharge_delay, 0.0..=5.0);
+        row("recharge x ground", &mut t.recharge_ground, 0.0..=5.0);
+        row("recharge x air", &mut t.recharge_air, 0.0..=5.0);
+        row("recharge x slide", &mut t.recharge_slide, 0.0..=5.0);
+        row("recharge x wallrun", &mut t.recharge_wallrun, 0.0..=5.0);
         row("bite up kick", &mut t.impact_up_boost, 0.0..=20.0);
         row("bite up kick max", &mut t.impact_up_max, 0.0..=20.0);
         row("let go at anchor (m, 0 = never)", &mut t.arrive_distance, 0.0..=4.0);
@@ -355,6 +410,8 @@ pub struct GrappleState {
     /// Pressed and still held but not fired yet (nothing in range, or cooling down): fires as
     /// soon as it can.
     wants_fire: bool,
+    /// Charges spent and not yet refilled (fractional while recharging).
+    pub spent: f32,
     /// Seconds since the rope last let go.
     since_release: f32,
     /// Ahoy's `unground_speed` before the grapple lowered it.
@@ -474,6 +531,26 @@ fn grapple_pre_move(
             grapple.since_release += dt;
         }
 
+        // Recharge, once you've been off the rope for `recharge_delay`.
+        if t.charges == 0 {
+            grapple.spent = 0.0;
+        } else {
+            grapple.spent = grapple.spent.min(t.charges as f32);
+            if grapple.hook == Hook::Idle
+                && grapple.since_release >= t.recharge_delay
+                && t.recharge_time > 0.0
+            {
+                let rate = match *state {
+                    MovementState::Ground => t.recharge_ground,
+                    MovementState::Slide => t.recharge_slide,
+                    MovementState::Wallrun => t.recharge_wallrun,
+                    _ => t.recharge_air,
+                };
+                grapple.spent = (grapple.spent - rate * dt / t.recharge_time).max(0.0);
+            }
+        }
+        let has_charge = t.charges == 0 || grapple.spent <= t.charges as f32 - 1.0;
+
         // Fire. A press is remembered while the button stays held, so holding it while out of
         // range (or during the cooldown) fires the moment a target is there.
         if pressed {
@@ -485,11 +562,15 @@ fn grapple_pre_move(
         if grapple.wants_fire
             && grapple.hook == Hook::Idle
             && grapple.since_release >= t.cooldown
+            && has_charge
             && let Ok(camera) = cameras.get(camera.get())
         {
             match aim(&spatial, &blocked, &controller, camera, t).0 {
                 AimResult::Grappleable(target) => {
                     grapple.wants_fire = false;
+                    if t.charges > 0 {
+                        grapple.spent += 1.0;
+                    }
                     let from = hand_position(camera);
                     let travel = if t.hook_speed > 0.0 {
                         from.distance(target) / t.hook_speed
@@ -532,6 +613,14 @@ fn grapple_pre_move(
                 anchor: target,
                 length: position.0.distance(target),
             };
+            // Optionally aim the speed you came in with at the anchor.
+            if t.bite_redirect > 0.0
+                && let Some(toward) = (target - position.0).try_normalize()
+                && let Some(dir) = velocity.try_normalize()
+            {
+                let speed = velocity.length();
+                velocity.0 = dir.lerp(toward, t.bite_redirect).normalize_or(toward) * speed;
+            }
             // TF2 impact kick: up to `impact_up_max`, never slowing a faster rise.
             if velocity.y < t.impact_up_max {
                 velocity.y = (velocity.y + t.impact_up_boost).min(t.impact_up_max);
@@ -679,7 +768,8 @@ fn rope_step(
     let pull = t.pull_strength * t.pull_accel * aim_scale;
     let reel_in = velocity.dot(toward);
     if pull > 0.0 && reel_in < t.pull_max_speed {
-        velocity += toward * (pull * dt).min(t.pull_max_speed - reel_in);
+        let add = toward * (pull * dt).min(t.pull_max_speed - reel_in);
+        velocity = capped_add(velocity, add, t.speed_cap);
     }
 
     // 2. Gravity: Ahoy applied full gravity; give back the part the rope takes away.
@@ -693,7 +783,7 @@ fn rope_step(
     if !grounded && let Some((dir, amount)) = wish {
         let along = velocity.dot(dir);
         let add = (t.air_accel * amount * dt).min((t.air_max_speed - along).max(0.0));
-        velocity += dir * add;
+        velocity = capped_add(velocity, dir * add, t.speed_cap);
     }
 
     // 4. Rope: taut means no moving further away. Redirect some of that into the swing.
@@ -714,6 +804,21 @@ fn rope_step(
         velocity += toward * (stretch * ROPE_CORRECTION_HZ).min(ROPE_CORRECTION_MAX);
     }
     velocity
+}
+
+/// `velocity + add`, but never faster than `cap` or the speed you already had, whichever is
+/// higher. Above the cap this still turns you, keeping your speed. `cap` 0 = no cap.
+fn capped_add(velocity: Vec3, add: Vec3, cap: f32) -> Vec3 {
+    let next = velocity + add;
+    if cap <= 0.0 {
+        return next;
+    }
+    let limit = cap.max(velocity.length());
+    if next.length() <= limit {
+        next
+    } else {
+        next.normalize_or_zero() * limit
+    }
 }
 
 /// Horizontal world direction of the stick relative to the camera yaw, and how far it's
@@ -1000,8 +1105,10 @@ fn draw_rope(
 fn draw_crosshair(
     mut contexts: EguiContexts,
     time: Res<Time>,
+    tuning: Res<MovementTuning>,
     aim_state: Res<GrappleAim>,
     toast: Res<PresetToast>,
+    players: Query<&GrappleState, With<Player>>,
 ) -> Result {
     let ctx = contexts.ctx_mut()?;
     let rect = ctx.content_rect();
@@ -1017,6 +1124,33 @@ fn draw_crosshair(
     };
     painter.circle_filled(center, radius + 1.0, egui::Color32::from_black_alpha(160));
     painter.circle_filled(center, radius, color);
+    // Charges: one small bar each under the crosshair, filling as it recharges.
+    let charges = tuning.grapple.charges;
+    if charges > 0
+        && let Ok(grapple) = players.single()
+    {
+        let available = charges as f32 - grapple.spent;
+        let (w, h, gap) = (14.0_f32, 3.0_f32, 4.0_f32);
+        let total = charges as f32 * w + (charges as f32 - 1.0) * gap;
+        let left = center.x - total * 0.5;
+        let top = center.y + 18.0;
+        for i in 0..charges {
+            let x = left + i as f32 * (w + gap);
+            let fill = (available - i as f32).clamp(0.0, 1.0);
+            let bar = egui::Rect::from_min_size(egui::pos2(x, top), egui::vec2(w, h));
+            painter.rect_filled(bar.expand(1.0), 1.0, egui::Color32::from_black_alpha(160));
+            painter.rect_filled(bar, 1.0, egui::Color32::from_white_alpha(40));
+            let full = fill >= 1.0;
+            let color = if full {
+                egui::Color32::from_rgb(80, 230, 255)
+            } else {
+                egui::Color32::from_white_alpha(150)
+            };
+            let filled = egui::Rect::from_min_size(bar.min, egui::vec2(w * fill, h));
+            painter.rect_filled(filled, 1.0, color);
+        }
+    }
+
     // The assist is aiming off the crosshair: ring the point the hook will go to.
     if aim_state.assisted
         && let Some(screen) = aim_state.screen
@@ -1140,6 +1274,7 @@ mod tests {
     fn pull_reels_in_up_to_max_speed_and_keeps_faster() {
         let mut t = GrappleTuning::default();
         t.apply_preset(GrapplePreset::Pull);
+        t.speed_cap = 0.0;
         let pos = Vec3::new(20.0, 0.0, 0.0);
         let mut v = Vec3::ZERO;
         for _ in 0..640 {
@@ -1148,6 +1283,22 @@ mod tests {
         assert!((v.x + t.pull_max_speed).abs() < 0.1, "{v}");
         let fast = step(Vec3::new(-40.0, 0.0, 0.0), pos, 30.0, &t);
         assert!(fast.x <= -40.0, "{fast}");
+    }
+
+    #[test]
+    fn speed_cap_limits_pull_but_keeps_faster_entry_speed() {
+        let mut t = GrappleTuning::default();
+        t.apply_preset(GrapplePreset::Pull);
+        t.speed_cap = 10.0;
+        let pos = Vec3::new(20.0, 0.0, 0.0);
+        let mut v = Vec3::ZERO;
+        for _ in 0..640 {
+            v = step(v, pos, 30.0, &t);
+        }
+        assert!(v.length() <= 10.01, "{v}");
+        // Coming in at 20 m/s sideways: speed is kept, the pull only turns it.
+        let fast = step(Vec3::new(0.0, 0.0, 20.0), pos, 30.0, &t);
+        assert!((fast.length() - 20.0).abs() < 0.01 && fast.x < 0.0, "{fast}");
     }
 
     #[test]
