@@ -35,6 +35,7 @@ Case doesn't matter, and Blender's `.001` endings are fine.
 | `convex_`    | Collider is a convex hull instead of the exact mesh       |
 | `nocollide_` | No collider at all (decoration only)                      |
 | `glass_`     | See-through (30% opaque), still solid. See *Transparent surfaces* |
+| `invisible_` | Not drawn at all, but still solid (boundary walls)        |
 | `wall_`, `grapple_` | Switch a tag back on for a child under a `nowall_` / `nograpple_` parent |
 
 Examples: `nograpple_Window`, `nowall_nograpple_Fence.003`, `nocollide_Bushes`.
@@ -49,6 +50,7 @@ In **Object Properties > Custom Properties**, add:
 | `grapple`  | Bool or Int   | off / 0 = can't hook, on / 1 = can (default)    |
 | `collider` | String        | `trimesh` (default), `convex`, or `none`   |
 | `opacity`  | Float         | 0 to 1; makes the surface see-through at that opacity |
+| `invisible` | Bool or Int  | on / 1 = not drawn, still solid           |
 
 Custom properties win over name prefixes, so a child can switch back on a tag its parent turned
 off (for example `wallrun = 1` on one pillar under `nowall_Pillars`).
@@ -69,6 +71,10 @@ To make transparency come through from Blender:
 If the shader can't be changed, tag the object instead: name prefix `glass_`, or the custom
 property `opacity` (0 to 1). The game then makes that mesh see-through at load time, whatever the
 material says. Transparent surfaces keep their collider, and they still count for wallruns and the grapple.
+
+For walls the player should not see at all (map boundaries), use `invisible_` or `invisible = 1`
+instead. The mesh isn't drawn and casts no shadow, but it still blocks the player and, like every
+other surface, can be wallrun on and grappled. Add `nowall_` / `nograpple_` too if it shouldn't be.
 
 ### Player spawn
 
