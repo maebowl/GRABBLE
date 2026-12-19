@@ -1082,8 +1082,8 @@ fn draw_crosshair(
         && let Some(screen) = aim_state.screen
     {
         let at = egui::pos2(screen.x, screen.y);
-        painter.circle_stroke(at, 8.0, egui::Stroke::new(3.0, egui::Color32::from_black_alpha(160)));
-        painter.circle_stroke(at, 8.0, egui::Stroke::new(1.5, color));
+        painter.circle_stroke(at, 8.0, egui::Stroke::new(3.0_f32, egui::Color32::from_black_alpha(160)));
+        painter.circle_stroke(at, 8.0, egui::Stroke::new(1.5_f32, color));
     }
 
     if time.elapsed_secs() < toast.until {
