@@ -5,7 +5,7 @@
 //! 2. When Bevy reports the instance is ready, we walk the glTF node tree once.
 //!    Each node's tags come from its Blender object name prefix and its custom properties,
 //!    and are inherited by its children (tag an empty, and every mesh under it gets the tag).
-//! 3. Every mesh gets an Avian `ColliderConstructor` (built from the mesh by Avian next frame)
+//! 3. Every mesh gets an Avian collider built from its triangles (or convex hull)
 //!    Every surface is wallrunnable and grappleable; opted-out ones get the `NoWallrun` /
 //!    `NoGrapple` markers below.
 //! 4. An object named `spawn` (usually an empty) moves the player to its position.
@@ -45,12 +45,20 @@ pub fn spawn_map(commands: &mut Commands, asset_server: &AssetServer, path: &str
         .spawn((
             Name::new(format!("Map {path}")),
             MapRoot,
+            crate::level::LevelRoot,
             WorldAssetRoot(asset_server.load(GltfAssetLabel::Scene(0).from_asset(path.to_owned()))),
+            // Keep the whole glTF file loaded, not just its scene, so `AssetServer::reload`
+            // can update this map in place (the map menu's "pick it again to reload").
+            MapFile(asset_server.load(path.to_owned())),
             // One static body for the whole map. Colliders on descendant meshes attach to it.
             RigidBody::Static,
         ))
         .observe(on_map_ready);
 }
+
+/// Handle to the map's whole glTF file. See `spawn_map`.
+#[derive(Component)]
+struct MapFile(#[allow(dead_code)] Handle<bevy::gltf::Gltf>);
 
 /// How a mesh gets its collider.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -164,9 +172,11 @@ fn on_map_ready(
     mut commands: Commands,
     children: Query<&Children>,
     nodes: Query<(Option<&Name>, Option<&GltfExtras>, Has<Mesh3d>, &Transform), Without<Player>>,
+    mesh_handles: Query<&Mesh3d>,
+    meshes: Res<Assets<Mesh>>,
     mesh_materials: Query<&MeshMaterial3d<StandardMaterial>>,
     mut materials: ResMut<Assets<StandardMaterial>>,
-    mut player: Query<&mut Transform, With<Player>>,
+    mut player: Query<(&mut Transform, Option<&mut LinearVelocity>), With<Player>>,
 ) {
     // Walk the tree, carrying each parent's tags and world transform down to its children.
     // (GlobalTransform isn't propagated yet on the frame the instance becomes ready.)
@@ -213,10 +223,20 @@ fn on_map_ready(
 
         if is_mesh && tags.collider != ColliderKind::None {
             let mut e = commands.entity(entity);
-            e.insert(match tags.collider {
-                ColliderKind::Convex => ColliderConstructor::ConvexHullFromMesh,
-                _ => ColliderConstructor::TrimeshFromMesh,
+            // Build the collider here rather than through Avian's `ColliderConstructor`: Avian
+            // caches those by mesh handle and doesn't notice when a reload changes the mesh,
+            // so a re-exported map would keep its old collision shapes.
+            let mesh = mesh_handles.get(entity).ok().and_then(|m| meshes.get(&m.0));
+            let collider = mesh.and_then(|mesh| match tags.collider {
+                ColliderKind::Convex => Collider::convex_hull_from_mesh(mesh),
+                _ => Collider::trimesh_from_mesh(mesh),
             });
+            match collider {
+                Some(collider) => {
+                    e.insert(collider);
+                }
+                None => warn!("Couldn't build a collider for map mesh {entity}"),
+            }
             if tags.wallrun {
                 wallrun += 1;
             } else {
@@ -236,15 +256,22 @@ fn on_map_ready(
     }
 
     info!("Map ready: {colliders} mesh colliders ({wallrun} wallrunnable, {grapple} grappleable)");
-    match spawn {
-        // The `spawn` empty sits on the floor; the player's origin is the middle of its
-        // 1.8 m collider, so lift it a little more than half that.
-        Some(pos) => {
-            for mut transform in &mut player {
-                transform.translation = pos + Vec3::Y * 1.0;
-            }
+    // The `spawn` empty sits on the floor; the player's origin is the middle of its 1.8 m
+    // collider, so lift it a little more than half that. Without one, use the default spawn.
+    // Either way, place the player again now that the map exists: during a reload the old
+    // geometry is gone for a moment and the player may have started falling.
+    let start = match spawn {
+        Some(pos) => pos + Vec3::Y * 1.0,
+        None => {
+            warn!("Map has no object named `spawn`, using the default spawn point");
+            crate::level::DEFAULT_SPAWN
         }
-        None => warn!("Map has no object named `spawn`, keeping the default spawn point"),
+    };
+    for (mut transform, velocity) in &mut player {
+        transform.translation = start;
+        if let Some(mut velocity) = velocity {
+            velocity.0 = Vec3::ZERO;
+        }
     }
 }
 
