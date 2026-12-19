@@ -99,8 +99,9 @@ Save into the game's `assets/maps/` folder, for example `assets/maps/blockout_01
 cargo run -- --map maps/blockout_01.glb
 ```
 
-The path is relative to `assets/`. Plain `cargo run` still loads the built-in primitive test level.
-After re-exporting, restart the game to see changes. The console prints how many mesh colliders it
+Or skip the command line: open the UI (Start / Tab / Esc) and pick the map in the **Maps** window
+(D-pad + A on a controller). New files in `assets/maps` show up each time the UI opens. After
+re-exporting, pick the same map again to reload it from disk. The game remembers the last map. The console prints how many mesh colliders it
 built and warns if there's no `spawn`.
 
 `assets/maps/example.glb` is a tiny sample to compare against: a floor and wall with no tags, a
