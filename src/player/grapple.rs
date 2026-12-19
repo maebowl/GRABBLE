@@ -16,9 +16,9 @@
 //!   "Techniques for Building Aim Assist in Console Shooters"; halopedia.org/Aim_assist),
 //!   applied to grapple points. Titanfall 2 turns weapon aim assist off for its grapple
 //!   (`aimassist_disable_hipfire 1` in `mp_ability_grapple.txt`), but it has no edge help either.
-//! - **The rope only lets go when you release the button.** Jump, slide and crouch do their
-//!   usual thing on the rope (jump works when you're on the ground); release first to
-//!   slide-jump out with the rope's speed. Reaching the anchor stops the pull, so you hang there.
+//! - **The rope lets go when you release the button, or when you reach the anchor** (keeping
+//!   your speed, with a small upward pop). Jump, slide and crouch do their usual thing on the
+//!   rope; release first to slide-jump out with the rope's speed.
 //! - **D-pad up (or G):** cycle the Swing / Hybrid / Pull presets, to feel each one quickly.
 //!   The Grapple section of the tuning window has every value.
 //!
@@ -52,7 +52,7 @@
 //!
 //! Titanfall also lets go by itself (on losing line of sight, reaching the anchor, or moving
 //! too slowly: `grapple_detach*` in `pilot_base.set`). mabel's rule is that only releasing the
-//! button lets go, so none of those are used.
+//! button or reaching the anchor lets go, so only arrival is used (and without the speed loss).
 //!
 //! Aiming to the side swings instead of pulling (Apex wiki, Pathfinder). The rope constraint
 //! redirects speed rather than using a spring, after
@@ -165,9 +165,16 @@ pub struct GrappleTuning {
     pub impact_up_boost: f32,
     /// ...that never takes upward speed past this (m/s). TF2 `grapple_impactVerticalMaxSpeed`.
     pub impact_up_max: f32,
-    /// The pull stops this close to the anchor, so you hang there instead of pushing into it
-    /// (m). TF2 `grapple_detachLengthMax` 50 u, where Titanfall lets go instead.
+    /// Reaching the anchor: the rope lets go this close to it, keeping your speed (m).
+    /// TF2 `grapple_detachLengthMax` 50 u.
     pub arrive_distance: f32,
+    /// ...with an upward pop (m/s), TF2 `grapple_detachVerticalBoost` 200 u/s, that never takes
+    /// upward speed past `arrive_up_max` (TF2 `grapple_detachVerticalMaxSpeed` 200 u/s).
+    pub arrive_up_boost: f32,
+    pub arrive_up_max: f32,
+    /// Speed lost on arrival (m/s). 0 = keep it all (our default). TF2 uses 300 u/s
+    /// (`grapple_detachSpeedLoss`), never going below 460 u/s.
+    pub arrive_speed_loss: f32,
 
     /// Volume of the hook sounds, times the master volume.
     pub volume: f32,
@@ -268,6 +275,9 @@ impl Default for GrappleTuning {
             impact_up_boost: 300.0 * UNIT, // grapple_impactVerticalBoost
             impact_up_max: 300.0 * UNIT,   // grapple_impactVerticalMaxSpeed
             arrive_distance: 50.0 * UNIT,  // grapple_detachLengthMax
+            arrive_up_boost: 200.0 * UNIT, // grapple_detachVerticalBoost
+            arrive_up_max: 200.0 * UNIT,   // grapple_detachVerticalMaxSpeed
+            arrive_speed_loss: 0.0,        // TF2: 300 u/s; mabel wants momentum kept
             volume: 0.8,
         }
     }
@@ -310,7 +320,10 @@ pub fn tuning_ui(ui: &mut egui::Ui, t: &mut GrappleTuning) {
         row("cooldown (s)", &mut t.cooldown, 0.0..=3.0);
         row("bite up kick", &mut t.impact_up_boost, 0.0..=20.0);
         row("bite up kick max", &mut t.impact_up_max, 0.0..=20.0);
-        row("stop pulling at (m)", &mut t.arrive_distance, 0.0..=4.0);
+        row("let go at anchor (m, 0 = never)", &mut t.arrive_distance, 0.0..=4.0);
+        row("arrive up pop", &mut t.arrive_up_boost, 0.0..=15.0);
+        row("arrive up pop max", &mut t.arrive_up_max, 0.0..=15.0);
+        row("arrive speed loss", &mut t.arrive_speed_loss, 0.0..=30.0);
         row("volume", &mut t.volume, 0.0..=2.0);
     });
 }
@@ -545,10 +558,11 @@ fn release(grapple: &mut GrappleState, controller: &mut CharacterController) {
 }
 
 type PostMoveQuery<'a> = (
-    &'a MovementState,
+    &'a mut MovementState,
+    &'a mut StateTimer,
     &'a mut GrappleState,
     &'a mut LinearVelocity,
-    &'a CharacterController,
+    &'a mut CharacterController,
     &'a AccumulatedInput,
     &'a CharacterControllerState,
     &'a CharacterControllerDerivedProps,
@@ -565,10 +579,11 @@ fn grapple_post_move(
     let t = &tuning.grapple;
     let dt = time.delta_secs();
     for (
-        state,
+        mut state,
+        mut timer,
         mut grapple,
         mut velocity,
-        controller,
+        mut controller,
         input,
         kcc,
         derived,
@@ -590,8 +605,21 @@ fn grapple_post_move(
             continue;
         };
 
-        // Close to the anchor: stop pulling, so you hang there.
-        let arrived = distance_to_body(pos, anchor, kcc, derived) <= t.arrive_distance;
+        // Arrived: let go, keeping speed (minus `arrive_speed_loss`), with TF2's upward pop.
+        if t.arrive_distance > 0.0
+            && distance_to_body(pos, anchor, kcc, derived) <= t.arrive_distance
+        {
+            let speed = velocity.length();
+            if t.arrive_speed_loss > 0.0 && speed > 0.0 {
+                velocity.0 *= (speed - t.arrive_speed_loss).max(0.0) / speed;
+            }
+            if velocity.y < t.arrive_up_max {
+                velocity.y = (velocity.y + t.arrive_up_boost).min(t.arrive_up_max);
+            }
+            release(&mut grapple, &mut controller);
+            timer.transition(&mut state, MovementState::Air);
+            continue;
+        }
 
         let look_dir = look.map(|l| l.to_quat() * Vec3::NEG_Z);
         velocity.0 = rope_step(
@@ -602,7 +630,6 @@ fn grapple_post_move(
             look_dir,
             wish_direction(kcc.orientation, input.last_movement),
             grounded,
-            arrived,
             controller.gravity,
             t,
             dt,
@@ -626,7 +653,6 @@ fn rope_step(
     look_dir: Option<Vec3>,
     wish: Option<(Vec3, f32)>,
     grounded: bool,
-    arrived: bool,
     gravity: f32,
     t: &GrappleTuning,
     dt: f32,
@@ -636,11 +662,7 @@ fn rope_step(
     // 1. Pull, scaled down when looking away from the anchor.
     let aim = look_dir.map_or(1.0, |l| l.dot(toward).max(0.0));
     let aim_scale = 1.0 - t.pull_aim_falloff * (1.0 - aim);
-    let pull = if arrived {
-        0.0
-    } else {
-        t.pull_strength * t.pull_accel * aim_scale
-    };
+    let pull = t.pull_strength * t.pull_accel * aim_scale;
     let reel_in = velocity.dot(toward);
     if pull > 0.0 && reel_in < t.pull_max_speed {
         velocity += toward * (pull * dt).min(t.pull_max_speed - reel_in);
@@ -1070,7 +1092,6 @@ mod tests {
             length,
             None,
             None,
-            false,
             false,
             16.0,
             t,
