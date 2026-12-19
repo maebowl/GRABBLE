@@ -934,7 +934,7 @@ fn spawn_rope_visuals(
 /// It writes `GlobalTransform` too, since propagation already ran.
 fn draw_rope(
     players: Query<(&GrappleState, &CharacterControllerCamera), With<Player>>,
-    cameras: Query<&GlobalTransform, Without<RopeVisual>>,
+    cameras: Query<&GlobalTransform, (Without<RopeVisual>, Without<HookVisual>)>,
     mut rope: Single<
         (&mut Transform, &mut GlobalTransform, &mut Visibility),
         (With<RopeVisual>, Without<HookVisual>),
@@ -1092,11 +1092,11 @@ mod tests {
         t.apply_preset(GrapplePreset::Swing);
         // Rope at 45 degrees, falling straight down at 10 m/s when it catches.
         let pos = Vec3::new(-7.07, -7.07, 0.0);
-        let v = step(Vec3::new(0.0, -10.0, 0.0), pos, 10.0, &t);
+        let v = step(Vec3::new(0.0, -10.0, 0.0), pos, 9.9, &t);
         assert!(v.dot(pos.normalize()) <= 0.01, "still moving outward: {v}");
         assert!(v.length() > 9.5, "lost speed: {v}");
         t.swing_redirect = 0.0;
-        let v = step(Vec3::new(0.0, -10.0, 0.0), pos, 10.0, &t);
+        let v = step(Vec3::new(0.0, -10.0, 0.0), pos, 9.9, &t);
         assert!(v.length() < 8.0, "plain rope should lose speed: {v}");
     }
 
