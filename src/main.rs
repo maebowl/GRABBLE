@@ -1,8 +1,9 @@
 //! GRABBLE: first-person movement sandbox.
 //!
 //! Module map:
-//! - `level`:  picks the level: a glTF map from `--map`, or the primitive greybox test level.
+//! - `level`:  the current level (test level or glTF map), live switching, saved choice.
 //! - `map`:    loads Blender glTF maps, generates colliders, reads surface tags.
+//! - `map_menu`: in-game "Maps" window to switch levels (mouse or controller).
 //! - `player`: player spawn, input bindings, cursor handling, and the movement state machine.
 //! - `sound`:  placeholder movement sounds (footsteps, jump, landing, slide, wind), CC0 clips.
 //! - `tuning`: one `MovementTuning` resource, edited live through an egui window.
@@ -16,6 +17,7 @@ use bevy_enhanced_input::prelude::*;
 mod controls;
 mod level;
 mod map;
+mod map_menu;
 mod player;
 mod sound;
 mod tuning;
@@ -44,6 +46,7 @@ fn main() -> AppExit {
             controls::plugin,
             level::plugin,
             map::plugin,
+            map_menu::plugin,
             player::plugin,
             sound::plugin,
             tuning::plugin,
