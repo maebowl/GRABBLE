@@ -75,6 +75,8 @@ pub struct WallrunState {
     since_left: f32,
     /// Current camera roll (radians), smoothed.
     roll: f32,
+    /// Wall-jump turn-out in progress: total yaw to turn (radians, signed) and seconds so far.
+    turn_out: Option<(f32, f32)>,
 }
 
 fn add_wallrun_state(add: On<Add, Player>, mut commands: Commands) {
@@ -231,6 +233,8 @@ fn wallrun_pre_move(
             }
             v.y = v.y.max(tuning.wallrun_jump_up_speed);
             velocity.0 = v;
+            run.turn_out = turn_out_yaw(kcc.orientation, v, tuning.wallrun_jump_turn_angle)
+                .map(|yaw| (yaw, 0.0));
             leave(&mut run, &mut state, &mut timer);
             continue;
         }
@@ -373,7 +377,23 @@ fn tilt_camera(
         let Ok(mut transform) = transforms.get_mut(camera.get()) else {
             continue;
         };
-        let (yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
+        let (mut yaw, pitch, _) = transform.rotation.to_euler(EulerRot::YXZ);
+
+        // Wall-jump turn-out: ease the view toward the launch direction (ease-out curve).
+        if let Some((total, elapsed)) = run.turn_out {
+            let duration = tuning.wallrun_jump_turn_time.max(0.0);
+            let now = elapsed + time.delta_secs();
+            let eased = |t: f32| {
+                let t = if duration > 0.0 {
+                    (t / duration).clamp(0.0, 1.0)
+                } else {
+                    1.0
+                };
+                1.0 - (1.0 - t) * (1.0 - t)
+            };
+            yaw += total * (eased(now) - eased(elapsed));
+            run.turn_out = (now < duration).then_some((total, now));
+        }
 
         let target = if *state == MovementState::Wallrun {
             let right = Quat::from_rotation_y(yaw) * Vec3::X;
@@ -397,6 +417,22 @@ fn tilt_camera(
             transform.rotation = rotation;
         }
     }
+}
+
+/// Assisted turn-out on a wall jump: signed yaw (radians) that turns the view toward the
+/// launch direction, at most `max_deg`. `None` when off or already facing that way.
+///
+/// Titanfall doesn't turn you, since you usually look along the wall. On a pad, though, a wall
+/// jump often sends you off at an angle you aren't facing. Mirror's Edge Catalyst solves this
+/// with a turn button; parkour prototypes like Project Haste ease the camera toward the jump
+/// instead, which suits a controller. 0 = Titanfall (off).
+fn turn_out_yaw(orientation: Quat, launch: Vec3, max_deg: f32) -> Option<f32> {
+    let forward = (orientation * Vec3::NEG_Z).with_y(0.0).try_normalize()?;
+    let launch = launch.with_y(0.0).try_normalize()?;
+    let angle = forward.cross(launch).y.atan2(forward.dot(launch));
+    let max = max_deg.to_radians();
+    let yaw = angle.clamp(-max, max);
+    (yaw.abs() > 1.0e-3).then_some(yaw)
 }
 
 /// World-space horizontal direction the stick points, relative to the camera's yaw.
@@ -629,6 +665,20 @@ mod tests {
         assert_eq!(sink_fraction(0.0, &tuning), 0.0);
         assert_eq!(sink_fraction(start, &tuning), 0.0);
         assert!((sink_fraction(tuning.wallrun_time_limit, &tuning) - 1.0).abs() < 1e-5);
+    }
+
+    #[test]
+    fn turn_out_turns_toward_launch_and_is_capped() {
+        // Looking down -Z, launching toward -X (left): turn left (positive yaw), capped.
+        let yaw = turn_out_yaw(Quat::IDENTITY, Vec3::NEG_X, 35.0).unwrap();
+        assert!((yaw - 35f32.to_radians()).abs() < 1e-4);
+        let launched = Quat::from_rotation_y(yaw) * Vec3::NEG_Z;
+        assert!(launched.x < 0.0);
+        // Small angles turn fully; 0 = off.
+        let small = Vec3::new(-0.1, 0.0, -1.0);
+        let yaw = turn_out_yaw(Quat::IDENTITY, small, 35.0).unwrap();
+        assert!((yaw - 0.1f32.atan()).abs() < 1e-4);
+        assert!(turn_out_yaw(Quat::IDENTITY, Vec3::NEG_X, 0.0).is_none());
     }
 
     #[test]

@@ -187,6 +187,11 @@ pub struct MovementTuning {
     pub wallrun_camera_roll: f32,
     /// Time for the tilt to settle (s).
     pub wallrun_roll_time: f32,
+    /// Wall jump turns your view up to this far toward where you jump (degrees, 0 = off, like
+    /// Titanfall)...
+    pub wallrun_jump_turn_angle: f32,
+    /// ...over this long (s).
+    pub wallrun_jump_turn_time: f32,
 
     /// Right stick turn speed at full tilt, degrees per second.
     pub stick_yaw_speed: f32,
@@ -295,6 +300,9 @@ impl Default for MovementTuning {
             // Momentum Mod's Titanfall-style wallrun, sv_wallrun_roll. TF2's isn't published.
             wallrun_camera_roll: 14.0,
             wallrun_roll_time: 0.2, // our pick
+            // Assisted turn-out (mabel asked; 30-45 degrees suggested). Our picks.
+            wallrun_jump_turn_angle: 35.0,
+            wallrun_jump_turn_time: 0.25,
             // Stick look: Respawn's custom look control defaults (Apex; the same
             // `gamepad_custom_*` settings exist in Titanfall 2), read from an untouched Apex
             // profile.cfg with `gamepad_custom_enabled "0"`.
@@ -589,11 +597,25 @@ fn tuning_window(
                                 &mut edited.wallrun_roll_time,
                                 0.01..=1.0,
                             );
+                            row(
+                                ui,
+                                "wall-jump turn (deg)",
+                                &mut edited.wallrun_jump_turn_angle,
+                                0.0..=90.0,
+                            );
+                            row(
+                                ui,
+                                "wall-jump turn time (s)",
+                                &mut edited.wallrun_jump_turn_time,
+                                0.0..=1.0,
+                            );
                         });
                     });
                 egui::CollapsingHeader::new("Grapple")
                     .default_open(true)
-                    .show(ui, |ui| crate::player::grapple::tuning_ui(ui, &mut edited.grapple));
+                    .show(ui, |ui| {
+                        crate::player::grapple::tuning_ui(ui, &mut edited.grapple)
+                    });
                 egui::CollapsingHeader::new("Gamepad look")
                     .default_open(false)
                     .show(ui, |ui| {
