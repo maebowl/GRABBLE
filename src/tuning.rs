@@ -18,6 +18,7 @@ use crate::player::{
     MovementState, Player, StateTimer,
     look::{MoveStickRange, TurnRamp},
 };
+use crate::sound::SoundSettings;
 
 pub(super) fn plugin(app: &mut App) {
     app.insert_resource(load_saved_tuning())
@@ -178,6 +179,9 @@ pub struct MovementTuning {
     pub stick_curve: f32,
     /// Flip right stick vertical look.
     pub stick_invert_y: bool,
+
+    /// Sound volumes. Saved in the same file, under `sound: (...)`.
+    pub sound: SoundSettings,
 }
 
 impl Default for MovementTuning {
@@ -264,6 +268,7 @@ impl Default for MovementTuning {
             // this exponent is our own pick: half tilt = quarter speed.
             stick_curve: 2.0,
             stick_invert_y: false,
+            sound: SoundSettings::default(),
         }
     }
 }
@@ -550,6 +555,18 @@ fn tuning_window(
                             ui.label("invert Y");
                             ui.checkbox(&mut edited.stick_invert_y, "");
                             ui.end_row();
+                        });
+                    });
+                egui::CollapsingHeader::new("Sound volume")
+                    .default_open(false)
+                    .show(ui, |ui| {
+                        egui::Grid::new("sound").num_columns(2).show(ui, |ui| {
+                            row(ui, "master", &mut edited.sound.master, 0.0..=1.5);
+                            row(ui, "footsteps", &mut edited.sound.footsteps, 0.0..=2.0);
+                            row(ui, "jump", &mut edited.sound.jump, 0.0..=2.0);
+                            row(ui, "landing", &mut edited.sound.landing, 0.0..=2.0);
+                            row(ui, "slide", &mut edited.sound.slide, 0.0..=2.0);
+                            row(ui, "wind", &mut edited.sound.wind, 0.0..=2.0);
                         });
                     });
             });
