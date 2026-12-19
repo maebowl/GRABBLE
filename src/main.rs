@@ -13,6 +13,7 @@ use bevy_ahoy::prelude::*;
 use bevy_egui::EguiPlugin;
 use bevy_enhanced_input::prelude::*;
 
+mod controls;
 mod level;
 mod map;
 mod player;
@@ -40,6 +41,7 @@ fn main() -> AppExit {
             EguiPlugin::default(),
         ))
         .add_plugins((
+            controls::plugin,
             level::plugin,
             map::plugin,
             player::plugin,

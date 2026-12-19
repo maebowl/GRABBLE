@@ -8,7 +8,10 @@ use bevy::{
 use bevy_ahoy::prelude::*;
 use bevy_enhanced_input::prelude::*;
 
-use crate::tuning::{MovementTuning, UNIT};
+use crate::{
+    controls::{Capture, ControlSettings},
+    tuning::{MovementTuning, UNIT},
+};
 
 pub mod air;
 pub mod jump;
@@ -54,7 +57,11 @@ pub const PLAYER_HEIGHT: f32 = 72.0 * UNIT;
 /// at spawn, so this isn't a live slider.
 pub const CROUCH_HEIGHT: f32 = 47.0 * UNIT;
 
-fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
+fn spawn_player(
+    mut commands: Commands,
+    tuning: Res<MovementTuning>,
+    controls: Res<ControlSettings>,
+) {
     let mut controller = CharacterController::default();
     tuning.apply_to(&mut controller);
     controller.crouch_height = CROUCH_HEIGHT;
@@ -75,53 +82,8 @@ fn spawn_player(mut commands: Commands, tuning: Res<MovementTuning>) {
             PlayerInput,
             // Start in play mode, so a controller works right away with no click needed.
             // `lock_cursor_on_start` locks the mouse to match.
-            actions!(PlayerInput[
-                (
-                    // Keyboard only. The left stick goes through `look::StickMove` so it gets
-                    // the same per-direction calibration as the right stick.
-                    Action::<Movement>::new(),
-                    DeadZone::default(),
-                    Bindings::spawn(Cardinal::wasd_keys()),
-                ),
-                (
-                    // `Press` fires once per button press. Without a condition the action
-                    // fires every frame while held, and Ahoy treats each fire as a fresh jump:
-                    // holding auto-hops, so you never stay grounded long enough for ground
-                    // accel or friction, and the buffered input jumps again after release.
-                    // Ahoy's own playground example binds Jump the same way.
-                    Action::<Jump>::new(),
-                    bevy_enhanced_input::prelude::Press::default(),
-                    bindings![KeyCode::Space, GamepadButton::South],
-                ),
-                (
-                    // Plain crouch: click the right stick. On keyboard, crouch also slides.
-                    Action::<Crouch>::new(),
-                    bindings![KeyCode::ControlLeft, KeyCode::KeyC, GamepadButton::RightThumb],
-                ),
-                (
-                    // Dedicated slide: the right trigger (ZR on a Switch Pro, RT on Xbox, R2 on
-                    // PlayStation; Bevy calls it RightTrigger2). Analog triggers count as held
-                    // past half-pull; ZR is digital. Only slides, never a plain crouch.
-                    Action::<slide::SlideButton>::new(),
-                    bindings![GamepadButton::RightTrigger2],
-                ),
-                (
-                    // Mouse only. Ahoy adds this value to the camera as degrees per event,
-                    // which is right for mouse deltas but frame-rate dependent for a stick.
-                    Action::<RotateCamera>::new(),
-                    Bindings::spawn(Spawn((Binding::mouse_motion(), Scale::splat(0.07)))),
-                ),
-                (
-                    // Right stick look, handled by `look.rs` with time scaling, a radial dead
-                    // zone and a response curve, all tunable in `MovementTuning`.
-                    Action::<look::StickLook>::new(),
-                    Bindings::spawn(Axial::right_stick()),
-                ),
-                (
-                    Action::<look::StickMove>::new(),
-                    Bindings::spawn(Axial::left_stick()),
-                ),
-            ]),
+            // Bindings come from `controls.rs` (rebindable, saved to controls.ron).
+            controls.player_actions(),
             // Ahoy also has Mantle, Crane, Climbdown and Tac actions. They stay unbound, so
             // Ahoy's own versions never trigger and don't fight the systems you'll write.
         ))
@@ -152,7 +114,12 @@ fn toggle_ui_mode(
     mut egui: bevy_egui::EguiContexts,
     player: Single<Entity, With<PlayerInput>>,
     mut commands: Commands,
+    capture: Res<Capture>,
 ) -> Result {
+    // Esc cancels a rebind in the controls menu instead.
+    if capture.active() {
+        return Ok(());
+    }
     let playing = cursor.grab_mode != CursorGrabMode::None;
     let over_ui = egui.ctx_mut()?.is_pointer_over_egui();
     let toggle = keys.any_just_pressed([KeyCode::Tab, KeyCode::Escape])
