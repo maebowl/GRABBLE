@@ -1231,8 +1231,10 @@ fn update_reel_sound(
 mod tests {
     use super::*;
 
+    /// One tick: Ahoy's full gravity first (like the game), then the rope.
     fn step(v: Vec3, pos: Vec3, length: f32, t: &GrappleTuning) -> Vec3 {
         let dist = pos.length();
+        let v = v - Vec3::Y * 16.0 / 64.0;
         rope_step(
             v,
             pos / dist,
