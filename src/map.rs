@@ -73,6 +73,8 @@ struct NodeTags {
     /// See-through surface: replaces the mesh's material alpha with this value (0..1).
     /// For Blender shaders the glTF exporter can't translate (Glass, Transparent, Mix Shader).
     opacity: Option<f32>,
+    /// Not drawn at all (no shadow either), but still solid. For invisible boundary walls.
+    invisible: bool,
 }
 
 /// Everything is wallrunnable and grappleable unless tagged otherwise.
@@ -83,6 +85,7 @@ impl Default for NodeTags {
             wallrun: true,
             grapple: true,
             opacity: None,
+            invisible: false,
         }
     }
 }
@@ -105,6 +108,7 @@ impl NodeTags {
                 "convex" => self.collider = ColliderKind::Convex,
                 "nocollide" => self.collider = ColliderKind::None,
                 "glass" => self.opacity = Some(GLASS_OPACITY),
+                "invisible" => self.invisible = true,
                 _ => break,
             }
             rest = tail.to_owned();
@@ -122,6 +126,9 @@ impl NodeTags {
         }
         if let Some(v) = props.get("grapple") {
             self.grapple = truthy(v);
+        }
+        if let Some(v) = props.get("invisible") {
+            self.invisible = truthy(v);
         }
         if let Some(v) = props.get("opacity").and_then(|v| v.as_f64()) {
             self.opacity = Some((v as f32).clamp(0.0, 1.0));
@@ -185,6 +192,10 @@ fn on_map_ready(
 
         // In Bevy, each glTF mesh primitive is a child entity of its Blender object's node,
         // so tags set on the object (or any parent of it) reach the mesh here.
+        if is_mesh && tags.invisible {
+            commands.entity(entity).insert(Visibility::Hidden);
+        }
+
         if is_mesh && let Some(opacity) = tags.opacity {
             // Copy the material so other meshes sharing it stay as they are.
             let mut material = mesh_materials
@@ -287,6 +298,13 @@ mod tests {
         assert_eq!(t.opacity, Some(GLASS_OPACITY));
         t.apply_extras(r#"{"opacity": 0.6}"#);
         assert_eq!(t.opacity, Some(0.6));
+
+        let mut t = NodeTags::default();
+        t.apply_name("invisible_Boundary");
+        assert!(t.invisible && t.wallrun && t.grapple);
+        assert_eq!(t.collider, ColliderKind::Trimesh);
+        t.apply_extras(r#"{"invisible": false}"#);
+        assert!(!t.invisible);
         // Glass still collides and counts for wallrun / grapple.
         assert!(t.wallrun && t.grapple);
         assert_eq!(t.collider, ColliderKind::Trimesh);
