@@ -100,6 +100,7 @@ fn apply_stick_look(
     look: On<Fire<StickLook>>,
     time: Res<Time>,
     tuning: Res<MovementTuning>,
+    friction: Res<super::grapple::AimFriction>,
     mut players: Query<(&CharacterControllerCamera, &mut TurnRamp)>,
     mut transforms: Query<&mut Transform>,
 ) {
@@ -136,7 +137,8 @@ fn apply_stick_look(
     let yaw_speed = tuning.stick_yaw_speed + tuning.stick_turn_extra_yaw * ramp_t;
     let pitch_speed = tuning.stick_pitch_speed + tuning.stick_turn_extra_pitch * ramp_t;
 
-    let mut step = shaped * time.delta_secs();
+    // Aim friction from the grapple assist (1 = none): slower turning next to an edge.
+    let mut step = shaped * time.delta_secs() * friction.0;
     if tuning.stick_invert_y {
         step.y = -step.y;
     }

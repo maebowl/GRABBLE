@@ -4,9 +4,18 @@
 //!
 //! - **Fire (ZL on Switch Pro, LT on Xbox; right mouse or Q on keyboard):** hold to shoot the
 //!   hook where the crosshair points. It flies for a moment, bites, and you're on the rope while
-//!   you hold. Let go to release and keep all your momentum.
+//!   you hold. Let go to release and keep all your momentum. Holding it with nothing in range
+//!   waits and fires the moment something is.
 //! - **Crosshair:** a dot in the middle of the screen. Cyan = a grappleable surface is in range,
-//!   red = in range but tagged `NoGrapple`, grey = nothing in range.
+//!   red = in range but tagged `NoGrapple`, grey = nothing in range. A ring = the aim assist
+//!   will throw to that point instead of the crosshair.
+//! - **Aim assist (controller first):** if the crosshair isn't on something grappleable, the
+//!   hook goes to the closest grappleable point within `aim_assist_angle` of it, and stick look
+//!   slows to `aim_friction` while that's happening, so settling onto a ledge edge is easy.
+//!   These are Halo's / Insomniac's "magnetism" and "friction" (GDC 2013, Nick Weihs,
+//!   "Techniques for Building Aim Assist in Console Shooters"; halopedia.org/Aim_assist),
+//!   applied to grapple points. Titanfall 2 turns weapon aim assist off for its grapple
+//!   (`aimassist_disable_hipfire 1` in `mp_ability_grapple.txt`), but it has no edge help either.
 //! - **Jump (B) while on the rope:** let go with a jump kick, Titanfall's "jump as you
 //!   release" slingshot. **Slide (ZR) or crouch (R3):** let go, so you can drop straight into a
 //!   slide and slide-jump out of it with the rope's speed.
@@ -85,6 +94,7 @@ pub(super) fn plugin(app: &mut App) {
         .add_observer(press_grapple)
         .add_observer(release_grapple)
         .init_resource::<GrappleAim>()
+        .init_resource::<AimFriction>()
         .init_resource::<PresetToast>()
         .add_systems(Startup, (spawn_rope_visuals, load_sounds))
         .add_systems(
@@ -119,9 +129,13 @@ pub struct GrappleTuning {
     pub range: f32,
     /// How fast the hook flies out (m/s). 0 = instant.
     pub hook_speed: f32,
-    /// If the crosshair ray misses, a sphere this big is cast instead, so near-misses on edges
-    /// still catch. Helps with a stick (m).
-    pub aim_assist_radius: f32,
+    /// Aim assist cone (degrees from the crosshair). If the crosshair itself isn't on something
+    /// grappleable, the hook goes to the grappleable point closest to the crosshair within this
+    /// angle (Halo/Insomniac "magnetism", for the hook instead of bullets). 0 = off.
+    pub aim_assist_angle: f32,
+    /// Controller look speed while the assist is snapping to a point off the crosshair, i.e.
+    /// you're right next to an edge or the end of range (Halo/Insomniac "friction"). 1 = off.
+    pub aim_friction: f32,
     /// Seconds after letting go before you can fire again.
     pub cooldown: f32,
 
@@ -256,7 +270,8 @@ impl Default for GrappleTuning {
         Self {
             range: 1100.0 * UNIT,       // grapple_maxLength (27.9 m)
             hook_speed: 120.0,          // our pick (~0.2 s to full range)
-            aim_assist_radius: 0.4,     // our pick
+            aim_assist_angle: 4.0,      // our pick
+            aim_friction: 0.55,         // our pick
             cooldown: 0.25,             // our pick; TF2 uses charges instead
             pull_strength: 1.0,         // our pick
             pull_accel: 30.0,           // our pick; TF2's pull isn't in its files
@@ -315,7 +330,8 @@ pub fn tuning_ui(ui: &mut egui::Ui, t: &mut GrappleTuning) {
         row("steer max speed", &mut t.air_max_speed, 0.0..=30.0);
         row("range (m)", &mut t.range, 5.0..=80.0);
         row("hook speed (0 = instant)", &mut t.hook_speed, 0.0..=400.0);
-        row("aim assist radius", &mut t.aim_assist_radius, 0.0..=1.5);
+        row("aim assist cone (deg)", &mut t.aim_assist_angle, 0.0..=15.0);
+        row("aim slowdown near edges", &mut t.aim_friction, 0.1..=1.0);
         row("cooldown (s)", &mut t.cooldown, 0.0..=3.0);
         row("bite up kick", &mut t.impact_up_boost, 0.0..=20.0);
         row("bite up kick max", &mut t.impact_up_max, 0.0..=20.0);
@@ -344,6 +360,9 @@ pub struct GrappleState {
     button_held: bool,
     /// Button held last fixed tick, to find presses.
     button_was_held: bool,
+    /// Pressed and still held but not fired yet (nothing in range, or cooling down): fires as
+    /// soon as it can.
+    wants_fire: bool,
     /// Slide/crouch held last tick, so a press (not a hold) lets go.
     drop_was_held: bool,
     /// Seconds since the rope last let go.
@@ -476,14 +495,23 @@ fn grapple_pre_move(
             grapple.since_release += dt;
         }
 
-        // Fire.
-        if pressed
+        // Fire. A press is remembered while the button stays held, so holding it while out of
+        // range (or during the cooldown) fires the moment a target is there. Only a new press
+        // fires again after letting go of the rope another way (jump, slide, arriving).
+        if pressed {
+            grapple.wants_fire = true;
+        }
+        if !grapple.button_held {
+            grapple.wants_fire = false;
+        }
+        if grapple.wants_fire
             && grapple.hook == Hook::Idle
             && grapple.since_release >= t.cooldown
             && let Ok(camera) = cameras.get(camera.get())
         {
-            match aim(&spatial, &blocked, &controller, camera, t) {
+            match aim(&spatial, &blocked, &controller, camera, t).0 {
                 AimResult::Grappleable(target) => {
+                    grapple.wants_fire = false;
                     let from = hand_position(camera);
                     let travel = if t.hook_speed > 0.0 {
                         from.distance(target) / t.hook_speed
@@ -784,43 +812,80 @@ enum AimResult {
     Blocked(Vec3),
 }
 
-/// What the crosshair points at, for the crosshair color.
+/// What the crosshair points at, for the crosshair, the target marker and look friction.
 #[derive(Resource, Default)]
-struct GrappleAim(AimResult);
+struct GrappleAim {
+    result: AimResult,
+    /// The assist picked a point off the crosshair.
+    assisted: bool,
+    /// Where the hook would land, on screen (logical pixels).
+    screen: Option<Vec2>,
+}
 
-/// The crosshair ray, then a sphere cast if it missed.
+/// Multiplier on controller look speed from aim friction; `look.rs` applies it. 1 = none.
+#[derive(Resource)]
+pub struct AimFriction(pub f32);
+
+impl Default for AimFriction {
+    fn default() -> Self {
+        Self(1.0)
+    }
+}
+
+/// Rays per ring of the assist cone, and how many rings (evenly spaced out to the full angle).
+const CONE_RAYS_PER_RING: usize = 8;
+const CONE_RINGS: usize = 3;
+
+/// The crosshair ray. If that isn't grappleable, a cone of rays around it, picking the hit
+/// closest to the crosshair. Returns the result and whether the cone picked it.
 fn aim(
     spatial: &SpatialQuery,
     blocked: &Query<(), With<NoGrapple>>,
     controller: &CharacterController,
     camera: &Transform,
     t: &GrappleTuning,
-) -> AimResult {
+) -> (AimResult, bool) {
     let origin = camera.translation;
-    let dir = camera.forward();
-    let hit = spatial
-        .cast_ray(origin, dir, t.range, true, &controller.filter)
-        .map(|hit| (hit.entity, origin + dir * hit.distance))
-        .or_else(|| {
-            if t.aim_assist_radius <= 0.0 {
-                return None;
-            }
-            spatial
-                .cast_shape(
-                    &Collider::sphere(t.aim_assist_radius),
-                    origin,
-                    Quat::IDENTITY,
-                    dir,
-                    &ShapeCastConfig::from_max_distance(t.range),
-                    &controller.filter,
-                )
-                .map(|hit| (hit.entity, hit.point1))
-        });
-    match hit {
-        Some((entity, point)) if blocked.contains(entity) => AimResult::Blocked(point),
-        Some((_, point)) => AimResult::Grappleable(point),
+    let ray = |dir: Dir3| {
+        spatial
+            .cast_ray(origin, dir, t.range, true, &controller.filter)
+            .map(|hit| (blocked.contains(hit.entity), origin + dir * hit.distance))
+    };
+    let forward = camera.forward();
+    let center = match ray(forward) {
+        Some((false, point)) => return (AimResult::Grappleable(point), false),
+        Some((true, point)) => AimResult::Blocked(point),
         None => AimResult::None,
+    };
+    if t.aim_assist_angle <= 0.0 {
+        return (center, false);
     }
+    // Rings from the inside out: the first ring with a grappleable hit is the closest angle.
+    let (right, up) = (camera.right(), camera.up());
+    for ring in 1..=CONE_RINGS {
+        let angle = (t.aim_assist_angle * ring as f32 / CONE_RINGS as f32).to_radians();
+        let mut best: Option<(f32, Vec3)> = None;
+        for i in 0..CONE_RAYS_PER_RING {
+            // Stagger each ring so the rays don't line up.
+            let phi = (i as f32 + 0.5 * (ring % 2) as f32) / CONE_RAYS_PER_RING as f32
+                * std::f32::consts::TAU;
+            let offset = *right * phi.cos() + *up * phi.sin();
+            let Ok(dir) = Dir3::new(*forward * angle.cos() + offset * angle.sin()) else {
+                continue;
+            };
+            if let Some((false, point)) = ray(dir) {
+                // Several hits in a ring: take the one nearest the crosshair line.
+                let off_line = (point - origin).reject_from(*forward).length();
+                if best.is_none_or(|(d, _)| off_line < d) {
+                    best = Some((off_line, point));
+                }
+            }
+        }
+        if let Some((_, point)) = best {
+            return (AimResult::Grappleable(point), true);
+        }
+    }
+    (center, false)
 }
 
 /// Where the rope leaves from: low and to the right of the camera, like a wrist launcher.
@@ -829,20 +894,39 @@ fn hand_position(camera: &Transform) -> Vec3 {
 }
 
 fn update_aim(
+    time: Res<Time>,
     tuning: Res<MovementTuning>,
     spatial: SpatialQuery,
     blocked: Query<(), With<NoGrapple>>,
-    players: Query<(&CharacterController, &CharacterControllerCamera), With<Player>>,
-    cameras: Query<&Transform>,
+    players: Query<(&CharacterController, &CharacterControllerCamera, &GrappleState), With<Player>>,
+    cameras: Query<(&Transform, &Camera, &GlobalTransform)>,
     mut aim_state: ResMut<GrappleAim>,
+    mut friction: ResMut<AimFriction>,
 ) {
-    let Ok((controller, camera)) = players.single() else {
+    let Ok((controller, camera, grapple)) = players.single() else {
         return;
     };
-    let Ok(camera) = cameras.get(camera.get()) else {
+    let Ok((transform, camera, camera_global)) = cameras.get(camera.get()) else {
         return;
     };
-    aim_state.0 = aim(&spatial, &blocked, controller, camera, &tuning.grapple);
+    let t = &tuning.grapple;
+    let (result, assisted) = aim(&spatial, &blocked, controller, transform, t);
+    aim_state.result = result;
+    aim_state.assisted = assisted;
+    aim_state.screen = match result {
+        AimResult::Grappleable(point) => camera.world_to_viewport(camera_global, point).ok(),
+        _ => None,
+    };
+
+    // Friction only while picking where to throw: not on the rope or mid-throw.
+    let target = if assisted && grapple.hook == Hook::Idle {
+        t.aim_friction
+    } else {
+        1.0
+    };
+    // Ease in and out over ~0.06 s so the look speed never jumps.
+    let blend = 1.0 - (-time.delta_secs() / 0.06).exp();
+    friction.0 += (target - friction.0) * blend;
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -986,13 +1070,21 @@ fn draw_crosshair(
         egui::Id::new("grapple_crosshair"),
     ));
     let center = rect.center();
-    let (color, radius) = match aim_state.0 {
+    let (color, radius) = match aim_state.result {
         AimResult::Grappleable(_) => (egui::Color32::from_rgb(80, 230, 255), 4.0),
         AimResult::Blocked(_) => (egui::Color32::from_rgb(255, 80, 80), 3.0),
         AimResult::None => (egui::Color32::from_white_alpha(140), 2.5),
     };
     painter.circle_filled(center, radius + 1.0, egui::Color32::from_black_alpha(160));
     painter.circle_filled(center, radius, color);
+    // The assist is aiming off the crosshair: ring the point the hook will go to.
+    if aim_state.assisted
+        && let Some(screen) = aim_state.screen
+    {
+        let at = egui::pos2(screen.x, screen.y);
+        painter.circle_stroke(at, 8.0, egui::Stroke::new(3.0, egui::Color32::from_black_alpha(160)));
+        painter.circle_stroke(at, 8.0, egui::Stroke::new(1.5, color));
+    }
 
     if time.elapsed_secs() < toast.until {
         painter.text(
