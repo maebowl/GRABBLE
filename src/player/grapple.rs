@@ -505,31 +505,34 @@ fn grapple_pre_move(
 
         // Fly out, cancelled by letting go.
         let held = grapple.button_held;
+        let mut bite = None;
         if let Hook::Flying {
             target,
-            ref mut elapsed,
+            elapsed,
             travel,
             ..
-        } = grapple.hook
+        } = &mut grapple.hook
         {
             *elapsed += dt;
-            let arrived = *elapsed >= travel;
-            if !held {
-                grapple.hook = Hook::Idle;
-            } else if arrived {
-                // Bite. The rope starts as long as the distance right now.
-                grapple.hook = Hook::Attached {
-                    anchor: target,
-                    length: position.0.distance(target),
-                };
-                grapple.slow_time = 0.0;
-                // TF2 impact kick: up to `impact_up_max`, never slowing a faster rise.
-                if velocity.y < t.impact_up_max {
-                    velocity.y = (velocity.y + t.impact_up_boost).min(t.impact_up_max);
-                }
-                timer.transition(&mut state, MovementState::Grapple);
-                play(sounds.as_ref().map(|s| s.attach.clone()));
+            if *elapsed >= *travel {
+                bite = Some(*target);
             }
+        }
+        if matches!(grapple.hook, Hook::Flying { .. }) && !held {
+            grapple.hook = Hook::Idle;
+        } else if let Some(target) = bite {
+            // Bite. The rope starts as long as the distance right now.
+            grapple.hook = Hook::Attached {
+                anchor: target,
+                length: position.0.distance(target),
+            };
+            grapple.slow_time = 0.0;
+            // TF2 impact kick: up to `impact_up_max`, never slowing a faster rise.
+            if velocity.y < t.impact_up_max {
+                velocity.y = (velocity.y + t.impact_up_boost).min(t.impact_up_max);
+            }
+            timer.transition(&mut state, MovementState::Grapple);
+            play(sounds.as_ref().map(|s| s.attach.clone()));
         }
 
         // On the rope: let go on release, jump, or slide/crouch.
