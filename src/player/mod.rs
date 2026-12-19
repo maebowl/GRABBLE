@@ -14,6 +14,7 @@ use crate::{
 };
 
 pub mod air;
+pub mod grapple;
 pub mod jump;
 pub mod look;
 pub mod slide;
@@ -30,6 +31,7 @@ pub(super) fn plugin(app: &mut App) {
         slide::plugin,
         air::plugin,
         wallrun::plugin,
+        grapple::plugin,
     ))
     .add_input_context::<PlayerInput>()
     .add_systems(Startup, (spawn_player, lock_cursor_on_start))

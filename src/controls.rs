@@ -19,7 +19,7 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 use bevy_enhanced_input::prelude::*;
 use serde::{Deserialize, Serialize};
 
-use crate::player::{PlayerInput, look, slide};
+use crate::player::{PlayerInput, grapple, look, slide};
 
 pub(super) fn plugin(app: &mut App) {
     app.insert_resource(load_controls())
@@ -66,6 +66,7 @@ pub struct ControlSettings {
     pub jump: Binds,
     pub crouch: Binds,
     pub slide: Binds,
+    pub grapple: Binds,
     /// Degrees of camera turn per pixel of mouse movement. 0.07 was the old fixed value.
     pub mouse_sensitivity: f32,
     pub mouse_invert_y: bool,
@@ -88,6 +89,9 @@ impl Default for ControlSettings {
                 GamepadButton::RightThumb,
             ),
             slide: Binds::new(Binding::None, Binding::None, GamepadButton::RightTrigger2),
+            // Grapple on the left trigger (ZL / LT / L2), the free trigger opposite slide. Mouse:
+            // right button, plus Q (Titanfall 2's PC tactical key).
+            grapple: Binds::new(MouseButton::Right, KeyCode::KeyQ, GamepadButton::LeftTrigger2),
             mouse_sensitivity: 0.07,
             mouse_invert_y: false,
         }
@@ -95,7 +99,7 @@ impl Default for ControlSettings {
 }
 
 /// The rows of the menu, in order: label and field.
-const ROWS: [(&str, Field); 7] = [
+const ROWS: [(&str, Field); 8] = [
     ("Forward", Field::Forward),
     ("Back", Field::Back),
     ("Left", Field::Left),
@@ -103,6 +107,7 @@ const ROWS: [(&str, Field); 7] = [
     ("Jump", Field::Jump),
     ("Crouch (slides when running)", Field::Crouch),
     ("Slide", Field::Slide),
+    ("Grapple (hold)", Field::Grapple),
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -114,6 +119,7 @@ enum Field {
     Jump,
     Crouch,
     Slide,
+    Grapple,
 }
 
 impl ControlSettings {
@@ -126,6 +132,7 @@ impl ControlSettings {
             Field::Jump => &mut self.jump,
             Field::Crouch => &mut self.crouch,
             Field::Slide => &mut self.slide,
+            Field::Grapple => &mut self.grapple,
         }
     }
 
@@ -186,6 +193,11 @@ impl ControlSettings {
                 // Dedicated slide: only slides, never a plain crouch.
                 Action::<slide::SlideButton>::new(),
                 Bindings::spawn(SpawnIter(self.slide.all().into_iter())),
+            ),
+            (
+                // Held: fires on press, stays on the rope until released.
+                Action::<grapple::GrappleButton>::new(),
+                Bindings::spawn(SpawnIter(self.grapple.all().into_iter())),
             ),
             (
                 // Mouse only. Ahoy adds this to the camera as degrees per event.

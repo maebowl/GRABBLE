@@ -3,11 +3,12 @@
 First-person movement sandbox: Bevy 0.19, Avian 0.7, bevy_ahoy 0.2, bevy_enhanced_input 0.26, bevy_egui 0.40.
 
 ```sh
-cargo run                              # built-in primitive test level
+cargo run                              # last level you picked (the built-in test level at first)
 cargo run -- --map maps/example.glb    # a Blender glTF map from assets/
 ```
 
-Making maps in Blender: see [docs/map-authoring.md](docs/map-authoring.md).
+Switch levels in game from the **Maps** window (open the UI with Start / Tab / Esc; D-pad + A on a
+controller). The choice is saved to `level.ron`. Making maps in Blender: see [docs/map-authoring.md](docs/map-authoring.md).
 
 Controller first. The game starts in play mode. **Start** (or Tab / Esc) opens the tuning UI and frees the cursor; Start again or a click returns to play. Connected controllers are logged in the terminal (`gamepad connected: ...`).
 

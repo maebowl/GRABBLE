@@ -16,6 +16,7 @@ use bevy_egui::{EguiContexts, EguiPrimaryContextPass, egui};
 
 use crate::player::{
     MovementState, Player, StateTimer,
+    grapple::GrappleTuning,
     look::{MoveStickRange, TurnRamp},
 };
 use crate::sound::SoundSettings;
@@ -210,6 +211,9 @@ pub struct MovementTuning {
 
     /// Sound volumes. Saved in the same file, under `sound: (...)`.
     pub sound: SoundSettings,
+
+    /// Grappling hook (see `player::grapple`). Saved under `grapple: (...)`.
+    pub grapple: GrappleTuning,
 }
 
 impl Default for MovementTuning {
@@ -312,6 +316,7 @@ impl Default for MovementTuning {
             stick_curve: 2.0,
             stick_invert_y: false,
             sound: SoundSettings::default(),
+            grapple: GrappleTuning::default(),
         }
     }
 }
@@ -586,6 +591,9 @@ fn tuning_window(
                             );
                         });
                     });
+                egui::CollapsingHeader::new("Grapple")
+                    .default_open(true)
+                    .show(ui, |ui| crate::player::grapple::tuning_ui(ui, &mut edited.grapple));
                 egui::CollapsingHeader::new("Gamepad look")
                     .default_open(false)
                     .show(ui, |ui| {
