@@ -19,7 +19,7 @@
 //! - **The rope lets go when you release the button, or when you reach the anchor** (keeping
 //!   your speed, with a small upward pop). Jump, slide and crouch do their usual thing on the
 //!   rope; release first to slide-jump out with the rope's speed.
-//! - **D-pad up (or G):** cycle the Swing / Hybrid / Pull presets, to feel each one quickly.
+//! - **D-pad up (or G):** cycle the Swing / Hybrid / Pull / Rope presets, to feel each one quickly.
 //!   The Grapple section of the tuning window has every value.
 //!
 //! # Pull vs. swing: one model, tunable
@@ -151,6 +151,9 @@ pub struct GrappleTuning {
     /// When the taut rope stops you moving away from the anchor, this much of that speed is put
     /// back along the swing. 0 = lost (a plain rope), 1 = all kept.
     pub swing_redirect: f32,
+    /// The rope takes up slack as you get closer, so it only ever gets shorter (Pathfinder).
+    /// Off = a fixed-length rope: it never pulls you in, it only stops you going further out.
+    pub rope_takes_slack: bool,
     /// Gravity scale with the rope horizontal (TF2 `grapple_gravityFracMin` 0.25)...
     pub gravity_min: f32,
     /// ...and hanging straight below the anchor (TF2 `grapple_gravityFracMax` 0.7).
@@ -180,7 +183,7 @@ pub struct GrappleTuning {
     pub volume: f32,
 }
 
-/// The three starting points the D-pad cycles through. Each sets only the pull/swing values;
+/// The starting points the D-pad cycles through. Each sets only the pull/swing values;
 /// range, steering, release and sounds stay as you tuned them.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GrapplePreset {
@@ -190,16 +193,19 @@ pub enum GrapplePreset {
     Hybrid,
     /// Straight reel-in that ignores gravity and aim. Ultrakill's Whiplash.
     Pull,
+    /// Swing on a fixed-length rope: never reels in, not even slack.
+    Rope,
 }
 
 impl GrapplePreset {
-    const ALL: [Self; 3] = [Self::Swing, Self::Hybrid, Self::Pull];
+    const ALL: [Self; 4] = [Self::Swing, Self::Hybrid, Self::Pull, Self::Rope];
 
     pub fn label(self) -> &'static str {
         match self {
             Self::Swing => "Swing",
             Self::Hybrid => "Hybrid (Titanfall)",
             Self::Pull => "Pull",
+            Self::Rope => "Rope",
         }
     }
 
@@ -212,8 +218,9 @@ impl GrapplePreset {
 impl GrappleTuning {
     pub fn apply_preset(&mut self, preset: GrapplePreset) {
         let tf2 = Self::default();
+        self.rope_takes_slack = preset != GrapplePreset::Rope;
         match preset {
-            GrapplePreset::Swing => {
+            GrapplePreset::Swing | GrapplePreset::Rope => {
                 self.pull_strength = 0.0;
                 self.pull_aim_falloff = 0.0;
                 self.swing_redirect = 1.0;
@@ -268,6 +275,7 @@ impl Default for GrappleTuning {
             pull_max_speed: 18.0,       // our pick
             pull_aim_falloff: 0.5,      // our pick, after Apex's aim-to-swing
             swing_redirect: 0.5,        // our pick
+            rope_takes_slack: true,
             gravity_min: 0.25,          // grapple_gravityFracMin
             gravity_max: 0.7,           // grapple_gravityFracMax
             air_accel: 650.0 * UNIT,    // grapple_airAccel
@@ -298,6 +306,10 @@ pub fn tuning_ui(ui: &mut egui::Ui, t: &mut GrappleTuning) {
         }
     });
     ui.label("D-pad up / G cycles presets in game.");
+    ui.checkbox(
+        &mut t.rope_takes_slack,
+        "rope takes up slack (off = fixed-length rope, never reels in)",
+    );
     egui::Grid::new("grapple").num_columns(2).show(ui, |ui| {
         let mut row = |label: &str, value: &mut f32, range: std::ops::RangeInclusive<f32>| {
             ui.label(label);
@@ -635,11 +647,13 @@ fn grapple_post_move(
             dt,
         );
 
-        // The rope takes up slack: it only ever gets shorter.
-        grapple.hook = Hook::Attached {
-            anchor,
-            length: length.min(dist),
-        };
+        // The rope takes up slack, so it only ever gets shorter (unless it's a fixed rope).
+        if t.rope_takes_slack {
+            grapple.hook = Hook::Attached {
+                anchor,
+                length: length.min(dist),
+            };
+        }
     }
 }
 
